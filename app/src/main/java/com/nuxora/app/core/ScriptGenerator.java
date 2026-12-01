@@ -975,7 +975,9 @@ public class ScriptGenerator {
 
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
+        sb.append("export PATH=\"/system/bin:/system/xbin:$PATH\"\n");
         sb.append("unset LD_PRELOAD\n");
+        sb.append("export PROOT_NO_SECCOMP=1\n");
         sb.append("export PROOT_IGNORE_MISSING_BINDINGS=1\n");
         sb.append("PROOT=\"").append(prootExe.getAbsolutePath()).append("\"\n");
         sb.append("LOADER=\"").append(loaderExe.getAbsolutePath()).append("\"\n");
@@ -1283,7 +1285,9 @@ public class ScriptGenerator {
 
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
+        sb.append("export PATH=\"/system/bin:/system/xbin:$PATH\"\n");
         sb.append("unset LD_PRELOAD\n");
+        sb.append("export PROOT_NO_SECCOMP=1\n");
         sb.append("export PROOT_IGNORE_MISSING_BINDINGS=1\n");
         sb.append("PROOT=\"").append(prootExe.getAbsolutePath()).append("\"\n");
         sb.append("LOADER=\"").append(loaderExe.getAbsolutePath()).append("\"\n");

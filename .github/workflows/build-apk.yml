@@ -1,11 +1,16 @@
-name: Build Android APK
+name: Build & Release Android APK
 
 on:
   push:
     branches: [ main, master ]
+    tags:
+      - 'v*'
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -25,11 +30,73 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Extract Version Name
+        id: version
+        run: |
+          VERSION_NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle | head -n 1)
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "RELEASE_TAG=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_TAG=v${VERSION_NAME}" >> "$GITHUB_ENV"
+          fi
 
-      - name: Upload Debug APK
+      - name: Build Debug & Release APKs
+        run: ./gradlew assembleDebug assembleRelease
+
+      - name: Prepare & Sign Release APKs
+        run: |
+          mkdir -p release-apks
+          cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Nuxora-v${VERSION_NAME}-debug.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "release-apks/Nuxora-v${VERSION_NAME}-unsigned.apk"
+
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+            KEYSTORE_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
+            KEY_ALIAS="${{ secrets.KEY_ALIAS }}"
+            KEY_PASS="${{ secrets.KEY_PASSWORD }}"
+          else
+            keytool -genkeypair -v -keystore release.keystore \
+              -alias nuxora -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=Nuxora, OU=CI, O=Nuxora, L=ID, S=ID, C=ID"
+            KEYSTORE_PASS="android"
+            KEY_ALIAS="nuxora"
+            KEY_PASS="android"
+          fi
+
+          "$ZIPALIGN" -f -p 4 \
+            "release-apks/Nuxora-v${VERSION_NAME}-unsigned.apk" \
+            "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk"
+
+          "$APKSIGNER" sign \
+            --ks release.keystore \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KEYSTORE_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out "release-apks/Nuxora-v${VERSION_NAME}-signed.apk" \
+            "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk"
+
+          rm -f "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk" release.keystore
+
+      - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Nuxora-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Nuxora-APKs-v${{ env.VERSION_NAME }}
+          path: release-apks/*.apk
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Nuxora ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          files: |
+            release-apks/Nuxora-v${{ env.VERSION_NAME }}-signed.apk
+            release-apks/Nuxora-v${{ env.VERSION_NAME }}-unsigned.apk
+            release-apks/Nuxora-v${{ env.VERSION_NAME }}-debug.apk
