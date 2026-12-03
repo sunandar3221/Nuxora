@@ -1,6 +1,8 @@
 package com.nuxora.app.ui;
 
 import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +15,7 @@ import androidx.fragment.app.Fragment;
 import com.nuxora.app.R;
 import com.nuxora.app.ui.catalog.CatalogFragment;
 import com.nuxora.app.ui.distros.InstalledDistrosFragment;
+import com.nuxora.app.ui.onboarding.OnboardingActivity;
 import com.nuxora.app.ui.settings.SettingsFragment;
 import com.nuxora.app.ui.tools.ToolsFragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -28,6 +31,14 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        SharedPreferences prefs = getSharedPreferences(SettingsFragment.PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean(OnboardingActivity.PREF_ONBOARDING_DONE, false)) {
+            startActivity(new Intent(this, OnboardingActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.activity_main);
 
         bottomNav = findViewById(R.id.bottomNavigation);

@@ -1,5 +1,13 @@
 # Changelog Nuxora
 
+## v1.6.0
+### Fitur Baru
+- **Halaman Perkenalan Pertama Kali (Onboarding 3 Tab)**: Saat pertama kali membuka Nuxora, pengguna disambut layar onboarding penuh (bukan popup) dengan tombol **Kembali** & **Selanjutnya**:
+  - **Tab 1 — Perkenalan**: Pengenalan ekosistem Linux PRoot/Chroot, terminal PTY multi-sesi, dan proteksi `/sdcard`.
+  - **Tab 2 — Syarat & Ketentuan (ToS)**: Penjelasan lengkap termasuk disclaimer bahwa Nuxora tidak bertanggung jawab atas kehilangan data jika Bypass `/sdcard` diaktifkan, kebijakan auto-expire 3 hari, dan etika penggunaan (dengan checkbox persetujuan wajib).
+  - **Tab 3 — Lisensi & Pengembang**: Penjelasan lisensi **GNU GPL v3.0**, pengembang **sunandar3221**, link profil GitHub, serta link repositori resmi Nuxora.
+- **Auto-Expire Bypass `/sdcard` Otomatis (3 Hari)**: Jika Bypass Izin Hapus `/sdcard` aktif namun tidak ada aktivitas penghapusan di `/sdcard` selama **3 hari berturut-turut**, bypass otomatis kedaluwarsa (mati sendiri) baik dari sisi Linux wrapper/Python maupun aplikasi Android, dan sisa waktu tampil di Pengaturan Distro.
+
 ## v1.5.9
 ### Perbaikan & Peningkatan
 - **Perbaikan Scroll & Teks Terpotong pada Dialog**: Seluruh dialog peringatan bahaya (Tahap 1–3) dan Pengaturan Distro kini dibungkus `ScrollView` agar bisa di-scroll dengan mulus di semua ukuran layar tanpa teks terpotong.

@@ -15,7 +15,7 @@ import java.util.List;
 public class DistroDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "nuxora.db";
-    private static final int DATABASE_VERSION = 4;
+    private static final int DATABASE_VERSION = 5;
 
     public static final String TABLE_INSTALLED = "installed_distros";
     public static final String COL_ID = "id";
@@ -31,6 +31,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_DEFAULT_USER = "default_user";
     public static final String COL_BYPASS_SDCARD_PROTECTION = "bypass_sdcard_protection";
     public static final String COL_ALLOWED_SDCARD_FOLDERS = "allowed_sdcard_folders";
+    public static final String COL_BYPASS_LAST_ACTIVITY_AT = "bypass_last_activity_at";
 
     private static DistroDatabaseHelper instance;
 
@@ -60,7 +61,8 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 COL_CUSTOM_SHELL + " TEXT, " +
                 COL_DEFAULT_USER + " TEXT, " +
                 COL_BYPASS_SDCARD_PROTECTION + " INTEGER DEFAULT 0, " +
-                COL_ALLOWED_SDCARD_FOLDERS + " TEXT DEFAULT '')";
+                COL_ALLOWED_SDCARD_FOLDERS + " TEXT DEFAULT '', " +
+                COL_BYPASS_LAST_ACTIVITY_AT + " INTEGER DEFAULT 0)";
         db.execSQL(createTable);
     }
 
@@ -81,6 +83,11 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 db.execSQL("ALTER TABLE " + TABLE_INSTALLED + " ADD COLUMN " + COL_ALLOWED_SDCARD_FOLDERS + " TEXT DEFAULT ''");
             } catch (Exception ignored) {}
         }
+        if (oldVersion < 5) {
+            try {
+                db.execSQL("ALTER TABLE " + TABLE_INSTALLED + " ADD COLUMN " + COL_BYPASS_LAST_ACTIVITY_AT + " INTEGER DEFAULT 0");
+            } catch (Exception ignored) {}
+        }
     }
 
     public synchronized long insertDistro(InstalledDistro distro) {
@@ -98,6 +105,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
         cv.put(COL_DEFAULT_USER, distro.getDefaultUser());
         cv.put(COL_BYPASS_SDCARD_PROTECTION, distro.isBypassSdcardProtection() ? 1 : 0);
         cv.put(COL_ALLOWED_SDCARD_FOLDERS, distro.getAllowedSdcardFolders());
+        cv.put(COL_BYPASS_LAST_ACTIVITY_AT, distro.getBypassLastActivityAt());
         return db.insert(TABLE_INSTALLED, null, cv);
     }
 
@@ -116,9 +124,21 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
     }
 
     public synchronized void updateBypassSdcardProtection(long id, boolean bypass) {
+        updateBypassSdcardProtection(id, bypass, bypass ? System.currentTimeMillis() : 0L);
+    }
+
+    public synchronized void updateBypassSdcardProtection(long id, boolean bypass, long lastActivityAt) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put(COL_BYPASS_SDCARD_PROTECTION, bypass ? 1 : 0);
+        cv.put(COL_BYPASS_LAST_ACTIVITY_AT, bypass ? lastActivityAt : 0L);
+        db.update(TABLE_INSTALLED, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    public synchronized void updateBypassLastActivityAt(long id, long lastActivityAt) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_BYPASS_LAST_ACTIVITY_AT, lastActivityAt);
         db.update(TABLE_INSTALLED, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
     }
 
@@ -173,6 +193,10 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                     if (allowedIdx >= 0 && !cursor.isNull(allowedIdx)) {
                         distro.setAllowedSdcardFolders(cursor.getString(allowedIdx));
                     }
+                    int lastActIdx = cursor.getColumnIndex(COL_BYPASS_LAST_ACTIVITY_AT);
+                    if (lastActIdx >= 0 && !cursor.isNull(lastActIdx)) {
+                        distro.setBypassLastActivityAt(cursor.getLong(lastActIdx));
+                    }
                     list.add(distro);
                 } while (cursor.moveToNext());
             }
@@ -208,6 +232,10 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 int allowedIdx = cursor.getColumnIndex(COL_ALLOWED_SDCARD_FOLDERS);
                 if (allowedIdx >= 0 && !cursor.isNull(allowedIdx)) {
                     distro.setAllowedSdcardFolders(cursor.getString(allowedIdx));
+                }
+                int lastActIdx = cursor.getColumnIndex(COL_BYPASS_LAST_ACTIVITY_AT);
+                if (lastActIdx >= 0 && !cursor.isNull(lastActIdx)) {
+                    distro.setBypassLastActivityAt(cursor.getLong(lastActIdx));
                 }
                 return distro;
             }

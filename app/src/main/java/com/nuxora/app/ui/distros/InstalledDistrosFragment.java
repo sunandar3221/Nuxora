@@ -159,7 +159,13 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
     public void loadDistros() {
         if (dbHelper == null) return;
         distrosList.clear();
-        distrosList.addAll(dbHelper.getAllInstalledDistros());
+        List<InstalledDistro> all = dbHelper.getAllInstalledDistros();
+        if (getContext() != null) {
+            for (InstalledDistro d : all) {
+                ScriptGenerator.syncAndExpireSdcardBypass(getContext(), d);
+            }
+        }
+        distrosList.addAll(all);
         adapter.notifyDataSetChanged();
 
         checkActiveInstallStatus();
@@ -430,10 +436,28 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         bypassTextCol.addView(tvBypassTitle);
 
         TextView tvBypassDesc = new TextView(ctx);
-        tvBypassDesc.setText("Matikan SELURUH perlindungan rm, rmdir, unlink, find, rsync, & Python untuk seluruh /sdcard. SANGAT BERBAHAYA!");
+        tvBypassDesc.setText("Matikan SELURUH perlindungan rm, rmdir, unlink, find, rsync, & Python untuk seluruh /sdcard. Otomatis kedaluwarsa (mati sendiri) jika tidak ada aktivitas hapus /sdcard selama 3 hari.");
         tvBypassDesc.setTextSize(12f);
         tvBypassDesc.setTextColor(Color.parseColor("#B91C1C"));
         bypassTextCol.addView(tvBypassDesc);
+
+        TextView tvBypassExpiry = new TextView(ctx);
+        tvBypassExpiry.setTextSize(11.5f);
+        tvBypassExpiry.setTypeface(null, Typeface.BOLD);
+        tvBypassExpiry.setTextColor(Color.parseColor("#991B1B"));
+        tvBypassExpiry.setPadding(0, (int) (4 * density), 0, 0);
+        if (distro.isBypassSdcardProtection()) {
+            long lastAct = distro.getBypassLastActivityAt() > 0 ? distro.getBypassLastActivityAt() : System.currentTimeMillis();
+            long remainingMs = Math.max(0L, ScriptGenerator.BYPASS_EXPIRE_MILLIS - (System.currentTimeMillis() - lastAct));
+            long remHours = remainingMs / (60L * 60L * 1000L);
+            long remDays = remHours / 24L;
+            long remH = remHours % 24L;
+            tvBypassExpiry.setText("Status: AKTIF • Otomatis nonaktif dalam " + remDays + " hari " + remH + " jam jika idle.");
+            tvBypassExpiry.setVisibility(View.VISIBLE);
+        } else {
+            tvBypassExpiry.setVisibility(View.GONE);
+        }
+        bypassTextCol.addView(tvBypassExpiry);
 
         final MaterialSwitch switchBypass = new MaterialSwitch(ctx);
         switchBypass.setChecked(distro.isBypassSdcardProtection());
@@ -866,14 +890,16 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setCancelable(true)
                 .setNegativeButton("Batal (Aman)", null)
                 .setPositiveButton("Tunggu 5 detik…", (d, w) -> {
+                    long now = System.currentTimeMillis();
                     distro.setBypassSdcardProtection(true);
-                    dbHelper.updateBypassSdcardProtection(distro.getId(), true);
-                    ScriptGenerator.setSdcardDeleteBypass(new File(distro.getRootfsPath()), true);
+                    distro.setBypassLastActivityAt(now);
+                    dbHelper.updateBypassSdcardProtection(distro.getId(), true, now);
+                    ScriptGenerator.setSdcardDeleteBypass(new File(distro.getRootfsPath()), true, now);
                     programmaticChange[0] = true;
                     switchBypass.setChecked(true);
                     programmaticChange[0] = false;
                     adapter.notifyDataSetChanged();
-                    Toast.makeText(ctx, "PERINGATAN: Bypass total hapus /sdcard AKTIF untuk " + distro.getName() + "!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, "PERINGATAN: Bypass total hapus /sdcard AKTIF (expired otomatis 3 hari jika tidak dipakai)!", Toast.LENGTH_LONG).show();
                 })
                 .create();
 

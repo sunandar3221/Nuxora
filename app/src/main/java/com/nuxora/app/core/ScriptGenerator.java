@@ -261,17 +261,92 @@ public class ScriptGenerator {
         }
     }
 
+    public static final long BYPASS_EXPIRE_MILLIS = 3L * 24L * 60L * 60L * 1000L; // 3 days
+
     public static void setSdcardDeleteBypass(File rootfsDir, boolean enabled) {
+        setSdcardDeleteBypass(rootfsDir, enabled, System.currentTimeMillis());
+    }
+
+    public static void setSdcardDeleteBypass(File rootfsDir, boolean enabled, long lastActivityMillis) {
         try {
             File etcDir = new File(rootfsDir, "etc");
             if (!etcDir.exists()) etcDir.mkdirs();
             File flagFile = new File(etcDir, ".nuxora_bypass_sdcard_delete");
+            File tsFile = new File(etcDir, ".nuxora_bypass_last_activity");
             if (enabled) {
                 writeFile(flagFile, "1\n");
-            } else if (flagFile.exists()) {
-                flagFile.delete();
+                long epochSec = (lastActivityMillis > 0 ? lastActivityMillis : System.currentTimeMillis()) / 1000L;
+                writeFile(tsFile, epochSec + "\n");
+            } else {
+                if (flagFile.exists()) flagFile.delete();
+                if (tsFile.exists()) tsFile.delete();
             }
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * Checks if bypass has expired (no /sdcard deletion activity for >= 3 days),
+     * syncs latest activity timestamp from Linux rootfs to DB, and auto-disables bypass if expired.
+     * Returns true if bypass was expired and automatically disabled.
+     */
+    public static boolean syncAndExpireSdcardBypass(android.content.Context context, InstalledDistro distro) {
+        if (distro == null || !distro.isBypassSdcardProtection()) {
+            return false;
+        }
+        try {
+            File rootfsDir = new File(distro.getRootfsPath());
+            File flagFile = new File(rootfsDir, "etc/.nuxora_bypass_sdcard_delete");
+            File tsFile = new File(rootfsDir, "etc/.nuxora_bypass_last_activity");
+            long now = System.currentTimeMillis();
+
+            // If Linux wrapper already expired and removed the flag file, sync DB to OFF
+            if (!flagFile.exists() && distro.getBypassLastActivityAt() > 0 && (now - distro.getBypassLastActivityAt()) >= BYPASS_EXPIRE_MILLIS) {
+                distro.setBypassSdcardProtection(false);
+                distro.setBypassLastActivityAt(0L);
+                com.nuxora.app.data.database.DistroDatabaseHelper.getInstance(context)
+                        .updateBypassSdcardProtection(distro.getId(), false, 0L);
+                if (tsFile.exists()) tsFile.delete();
+                return true;
+            }
+
+            long fileTsMillis = 0L;
+            if (tsFile.exists()) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(tsFile), StandardCharsets.UTF_8))) {
+                    String line = br.readLine();
+                    if (line != null && !line.trim().isEmpty()) {
+                        long sec = Long.parseLong(line.trim());
+                        if (sec > 0) fileTsMillis = sec * 1000L;
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            long effectiveLast = Math.max(distro.getBypassLastActivityAt(), fileTsMillis);
+            if (effectiveLast <= 0L) {
+                effectiveLast = now;
+                distro.setBypassLastActivityAt(effectiveLast);
+                com.nuxora.app.data.database.DistroDatabaseHelper.getInstance(context)
+                        .updateBypassLastActivityAt(distro.getId(), effectiveLast);
+                setSdcardDeleteBypass(rootfsDir, true, effectiveLast);
+                return false;
+            }
+
+            // Sync newer timestamp from Linux back into DB
+            if (fileTsMillis > distro.getBypassLastActivityAt()) {
+                distro.setBypassLastActivityAt(fileTsMillis);
+                com.nuxora.app.data.database.DistroDatabaseHelper.getInstance(context)
+                        .updateBypassLastActivityAt(distro.getId(), fileTsMillis);
+            }
+
+            if ((now - effectiveLast) >= BYPASS_EXPIRE_MILLIS) {
+                distro.setBypassSdcardProtection(false);
+                distro.setBypassLastActivityAt(0L);
+                com.nuxora.app.data.database.DistroDatabaseHelper.getInstance(context)
+                        .updateBypassSdcardProtection(distro.getId(), false, 0L);
+                setSdcardDeleteBypass(rootfsDir, false, 0L);
+                return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     public static void setAllowedSdcardFolders(File rootfsDir, String allowedFoldersNewlineSeparated) {
@@ -461,6 +536,58 @@ public class ScriptGenerator {
                 "        return 0\n" +
                 "    fi\n" +
                 "    return 1\n" +
+                "}\n" +
+                "is_sdcard_path() {\n" +
+                "    _t=\"$1\"\n" +
+                "    [ -z \"$_t\" ] && return 1\n" +
+                "    while [ \"${_t%/}\" != \"$_t\" ]; do _t=\"${_t%/}\"; done\n" +
+                "    [ -z \"$_t\" ] && _t=\"/\"\n" +
+                "    case \"$_t\" in\n" +
+                "        /*) _a=\"$_t\" ;;\n" +
+                "        .) _a=\"$(pwd 2>/dev/null)\" ;;\n" +
+                "        ./*) _a=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
+                "        *) _a=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
+                "    esac\n" +
+                "    case \"$_a\" in\n" +
+                "        /sdcard|/sdcard/*|/mnt/sdcard|/mnt/sdcard/*|/storage/emulated/0|/storage/emulated/0/*|/root/sdcard|/root/sdcard/*|/home/*/sdcard|/home/*/sdcard/*)\n" +
+                "            return 0 ;;\n" +
+                "    esac\n" +
+                "    return 1\n" +
+                "}\n" +
+                "check_bypass_or_expire() {\n" +
+                "    [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ] || return 1\n" +
+                "    _now=\"$(date +%s 2>/dev/null || echo 0)\"\n" +
+                "    _last=0\n" +
+                "    if [ -f \"/etc/.nuxora_bypass_last_activity\" ]; then\n" +
+                "        IFS= read -r _last < \"/etc/.nuxora_bypass_last_activity\" 2>/dev/null || _last=0\n" +
+                "    fi\n" +
+                "    case \"$_last\" in ''|*[!0-9]*) _last=0 ;; esac\n" +
+                "    case \"$_now\" in ''|*[!0-9]*) _now=0 ;; esac\n" +
+                "    if [ \"$_now\" -gt 0 ] && [ \"$_last\" -gt 0 ] && [ $((_now - _last)) -ge 259200 ]; then\n" +
+                "        if [ -x \"/usr/bin/rm.real\" ] && ! is_nuxora_wrapper \"/usr/bin/rm.real\"; then\n" +
+                "            /usr/bin/rm.real -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
+                "        elif [ -x \"/bin/rm.real\" ] && ! is_nuxora_wrapper \"/bin/rm.real\"; then\n" +
+                "            /bin/rm.real -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
+                "        elif [ -x \"/bin/busybox\" ] && ! is_nuxora_wrapper \"/bin/busybox\"; then\n" +
+                "            /bin/busybox rm -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
+                "        fi\n" +
+                "        echo \"[Nuxora Security] Bypass hapus /sdcard telah KEDALUWARSA (tidak ada aktivitas hapus /sdcard selama 3 hari). Perlindungan otomatis aktif kembali!\" >&2\n" +
+                "        return 1\n" +
+                "    fi\n" +
+                "    _touched_sd=0\n" +
+                "    for _arg in \"$@\"; do\n" +
+                "        case \"$_arg\" in -*) continue ;; esac\n" +
+                "        if is_sdcard_path \"$_arg\"; then\n" +
+                "            _touched_sd=1\n" +
+                "            break\n" +
+                "        fi\n" +
+                "    done\n" +
+                "    if [ \"$_touched_sd\" -eq 1 ] && [ \"$_now\" -gt 0 ]; then\n" +
+                "        printf '%s\\n' \"$_now\" > \"/etc/.nuxora_bypass_last_activity\" 2>/dev/null || true\n" +
+                "    elif [ \"$_last\" -eq 0 ] && [ \"$_now\" -gt 0 ]; then\n" +
+                "        printf '%s\\n' \"$_now\" > \"/etc/.nuxora_bypass_last_activity\" 2>/dev/null || true\n" +
+                "    fi\n" +
+                "    return 0\n" +
                 "}\n";
     }
 
@@ -494,7 +621,7 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("rm", "REAL_RM") +
                 "\n" +
-                "if [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ]; then\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
                 "    exec $REAL_RM \"$@\"\n" +
                 "fi\n" +
                 "\n" +
@@ -553,7 +680,7 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("rmdir", "REAL_RMDIR") +
                 "\n" +
-                "if [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ]; then\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
                 "    exec $REAL_RMDIR \"$@\"\n" +
                 "fi\n" +
                 "\n" +
@@ -579,7 +706,7 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("unlink", "REAL_UNLINK") +
                 "\n" +
-                "if [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ]; then\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
                 "    exec $REAL_UNLINK \"$@\"\n" +
                 "fi\n" +
                 "\n" +
@@ -605,7 +732,7 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("find", "REAL_FIND") +
                 "\n" +
-                "if [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ]; then\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
                 "    exec $REAL_FIND \"$@\"\n" +
                 "fi\n" +
                 "\n" +
@@ -653,7 +780,7 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("rsync", "REAL_RSYNC") +
                 "\n" +
-                "if [ -f \"/etc/.nuxora_bypass_sdcard_delete\" ]; then\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
                 "    exec $REAL_RSYNC \"$@\"\n" +
                 "fi\n" +
                 "\n" +
@@ -711,6 +838,42 @@ public class ScriptGenerator {
 
             String pythonHook = "import os\n" +
                     "import sys\n" +
+                    "import time\n" +
+                    "\n" +
+                    "_BYPASS_FLAG = '/etc/.nuxora_bypass_sdcard_delete'\n" +
+                    "_BYPASS_TS = '/etc/.nuxora_bypass_last_activity'\n" +
+                    "_BYPASS_EXPIRE_SEC = 259200\n" +
+                    "\n" +
+                    "def _is_bypass_active_and_track(abs_norm):\n" +
+                    "    if not os.path.exists(_BYPASS_FLAG):\n" +
+                    "        return False\n" +
+                    "    now = int(time.time())\n" +
+                    "    last_ts = 0\n" +
+                    "    try:\n" +
+                    "        if os.path.exists(_BYPASS_TS):\n" +
+                    "            with open(_BYPASS_TS, 'r', encoding='utf-8') as f:\n" +
+                    "                last_ts = int(f.read().strip() or '0')\n" +
+                    "    except Exception:\n" +
+                    "        last_ts = 0\n" +
+                    "    if last_ts > 0 and (now - last_ts) >= _BYPASS_EXPIRE_SEC:\n" +
+                    "        try:\n" +
+                    "            _orig_unlink(_BYPASS_FLAG)\n" +
+                    "        except Exception:\n" +
+                    "            pass\n" +
+                    "        try:\n" +
+                    "            _orig_unlink(_BYPASS_TS)\n" +
+                    "        except Exception:\n" +
+                    "            pass\n" +
+                    "        sys.stderr.write('[Nuxora Security] Bypass hapus /sdcard telah KEDALUWARSA (3 hari tanpa aktivitas hapus /sdcard). Perlindungan aktif kembali!\\n')\n" +
+                    "        return False\n" +
+                    "    is_sd = abs_norm in ('/sdcard', '/mnt/sdcard', '/storage/emulated/0', '/root/sdcard') or abs_norm.startswith(('/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/root/sdcard/'))\n" +
+                    "    if is_sd or last_ts == 0:\n" +
+                    "        try:\n" +
+                    "            with open(_BYPASS_TS, 'w', encoding='utf-8') as f:\n" +
+                    "                f.write(str(now) + '\\n')\n" +
+                    "        except Exception:\n" +
+                    "            pass\n" +
+                    "    return True\n" +
                     "\n" +
                     "def _is_allowed_sdcard_subpath(rel):\n" +
                     "    if not rel:\n" +
@@ -731,8 +894,6 @@ public class ScriptGenerator {
                     "    return False\n" +
                     "\n" +
                     "def _is_protected(path):\n" +
-                    "    if os.path.exists('/etc/.nuxora_bypass_sdcard_delete'):\n" +
-                    "        return False\n" +
                     "    if not path:\n" +
                     "        return False\n" +
                     "    try:\n" +
@@ -753,6 +914,8 @@ public class ScriptGenerator {
                     "        abs_norm = os.path.abspath(norm).rstrip('/')\n" +
                     "    except Exception:\n" +
                     "        abs_norm = norm\n" +
+                    "    if _is_bypass_active_and_track(abs_norm):\n" +
+                    "        return False\n" +
                     "    if not norm or not abs_norm or norm == '/' or abs_norm == '/':\n" +
                     "        return True\n" +
                     "    protected_prefixes = (\n" +
@@ -1097,7 +1260,7 @@ public class ScriptGenerator {
         setupExtrasScript(rootfsDir, false);
         setupProtectedRm(rootfsDir);
         setupSudoWrapper(rootfsDir);
-        setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection());
+        setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection(), distro.getBypassLastActivityAt());
         setAllowedSdcardFolders(rootfsDir, distro.getAllowedSdcardFolders());
         File internalBinDir = prootManager.getBinDir();
         File script = new File(internalBinDir, "start_" + distro.getId() + ".sh");
@@ -1366,7 +1529,7 @@ public class ScriptGenerator {
         setupExtrasScript(rootfsDir, false);
         setupProtectedRm(rootfsDir);
         setupSudoWrapper(rootfsDir);
-        setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection());
+        setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection(), distro.getBypassLastActivityAt());
         setAllowedSdcardFolders(rootfsDir, distro.getAllowedSdcardFolders());
         File script = new File(internalBinDir, "start_root_" + distro.getId() + ".sh");
 

@@ -440,6 +440,9 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
 
     private void startNewSession(InstalledDistro targetDistro) {
         try {
+            // Auto-expire sdcard bypass if inactive for 3 days
+            ScriptGenerator.syncAndExpireSdcardBypass(this, targetDistro);
+
             // If storage permission or Shizuku permission is granted, ensure distro reflects it
             boolean hasStorage = StoragePermissionHelper.hasStoragePermission(this) ||
                     ShizukuHelper.hasShizukuPermission();
