@@ -1,5 +1,11 @@
 # Changelog Nuxora
 
+## v1.6.1
+### Perbaikan & Peningkatan
+- **Bersihkan `/root/install-extras.sh` Otomatis**: File `install-extras.sh` di `/root/` kini hanya muncul apabila opsi *Pasang Paket Tambahan Otomatis* tidak diaktifkan saat instalasi (dan otomatis dihapus setelah paket tambahan selesai dipasang).
+- **Desain Logo Nuxora Baru (Bulat Modern)**: Logo Nuxora diubah dari bentuk kotak tajam menjadi bentuk lingkaran modern dengan ring cyan dan simbol terminal `>_`.
+- **Cooldown Peringatan Bypass 15 Detik**: Hitung mundur keamanan pada setiap tahap peringatan Bypass `/sdcard` dinaikkan dari 5 detik menjadi **15 detik** per tahap (total 45 detik untuk 3 tahap).
+
 ## v1.6.0
 ### Fitur Baru
 - **Halaman Perkenalan Pertama Kali (Onboarding 3 Tab)**: Saat pertama kali membuka Nuxora, pengguna disambut layar onboarding penuh (bukan popup) dengan tombol **Kembali** & **Selanjutnya**:

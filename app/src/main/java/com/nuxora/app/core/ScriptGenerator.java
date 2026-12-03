@@ -1154,7 +1154,9 @@ public class ScriptGenerator {
                 "    echo \"[Nuxora] Terdeteksi CentOS/RHEL (YUM)...\"\n" +
                 "    yum install -y nano curl wget sudo ca-certificates || true\n" +
                 "fi\n" +
-                "echo \"[Nuxora] Paket penting (nano, curl, bash, sudo) selesai disiapkan!\"\n";
+                "echo \"[Nuxora] Paket penting (nano, curl, bash, sudo) selesai disiapkan!\"\n" +
+                "touch /etc/.nuxora_extras_installed 2>/dev/null || true\n" +
+                "rm -f /root/install-extras.sh 2>/dev/null || true\n";
 
         try (FileOutputStream fos = new FileOutputStream(extrasScript)) {
             fos.write(content.getBytes(StandardCharsets.UTF_8));
@@ -1186,12 +1188,19 @@ public class ScriptGenerator {
             apkWrapper.setExecutable(true, false);
         }
 
-        // Backup in /root/install-extras.sh
+        // Only create /root/install-extras.sh if extras have NOT been installed yet
+        File extrasMarker = new File(rootfsDir, "etc/.nuxora_extras_installed");
         File rootExtras = new File(rootfsDir, "root/install-extras.sh");
-        try (FileOutputStream fos = new FileOutputStream(rootExtras)) {
-            fos.write(content.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException ignored) {}
-        rootExtras.setExecutable(true, false);
+        if (extrasMarker.exists()) {
+            if (rootExtras.exists()) {
+                rootExtras.delete();
+            }
+        } else {
+            try (FileOutputStream fos = new FileOutputStream(rootExtras)) {
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ignored) {}
+            rootExtras.setExecutable(true, false);
+        }
 
         // Create /etc/profile.d/00-linuxdroid.sh for prompt and welcome banner
         File profileD = new File(rootfsDir, "etc/profile.d");

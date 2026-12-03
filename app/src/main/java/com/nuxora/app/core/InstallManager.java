@@ -266,9 +266,17 @@ public class InstallManager {
                 log("\n--- Menjalankan Pemasangan Paket Penting (Extras) ---");
                 log("Memasang perkakas dasar (nano, curl, wget, sudo, ca-certificates)...");
                 runExtrasInstallation(context, executionMode, targetRootfsDir);
+                // Mark extras as installed and remove /root/install-extras.sh so /root stays clean
+                try {
+                    File etcDir = new File(targetRootfsDir, "etc");
+                    if (!etcDir.exists()) etcDir.mkdirs();
+                    new File(etcDir, ".nuxora_extras_installed").createNewFile();
+                    File rootExtras = new File(targetRootfsDir, "root/install-extras.sh");
+                    if (rootExtras.exists()) rootExtras.delete();
+                } catch (Exception ignored) {}
                 log("--- Pemasangan Paket Penting Selesai! ---\n");
             } else {
-                log("Paket penting dilewati. Anda dapat memasangnya kapan saja di terminal dengan: /usr/local/bin/install-extras");
+                log("Paket penting dilewati. Anda dapat memasangnya kapan saja di terminal dengan: ~/install-extras.sh atau /usr/local/bin/install-extras");
             }
 
             // 6. Setup custom user if selected

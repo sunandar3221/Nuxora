@@ -747,9 +747,9 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         return sv;
     }
 
-    private void attachFiveSecondCountdown(androidx.appcompat.app.AlertDialog dialog,
-                                           String readyButtonText,
-                                           CheckBox optionalConfirmCheckBox) {
+    private void attachBypassCountdown(androidx.appcompat.app.AlertDialog dialog,
+                                       String readyButtonText,
+                                       CheckBox optionalConfirmCheckBox) {
         final boolean[] countdownDone = {false};
         final CountDownTimer[] timerHolder = {null};
 
@@ -770,13 +770,13 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
             if (posBtn == null) return;
             posBtn.setEnabled(false);
             posBtn.setTextColor(Color.parseColor("#94A3B8"));
-            posBtn.setText("Tunggu 5 detik…");
+            posBtn.setText("Tunggu 15 detik…");
 
             if (optionalConfirmCheckBox != null) {
                 optionalConfirmCheckBox.setOnCheckedChangeListener((b, isChecked) -> syncButtonState.run());
             }
 
-            timerHolder[0] = new CountDownTimer(5000, 1000) {
+            timerHolder[0] = new CountDownTimer(15000, 1000) {
                 @Override
                 public void onTick(long millisUntilFinished) {
                     long sec = (millisUntilFinished + 999) / 1000;
@@ -820,10 +820,10 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batal (Tetap Aman)", null)
-                .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
+                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
                 .create();
 
-        attachFiveSecondCountdown(dialog, "Lanjutkan (1/3)", null);
+        attachBypassCountdown(dialog, "Lanjutkan (1/3)", null);
         dialog.show();
     }
 
@@ -850,10 +850,10 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batalkan & Jaga Data", null)
-                .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
+                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
                 .create();
 
-        attachFiveSecondCountdown(dialog, "Saya Mengerti, Lanjut (2/3)", null);
+        attachBypassCountdown(dialog, "Saya Mengerti, Lanjut (2/3)", null);
         dialog.show();
     }
 
@@ -871,8 +871,8 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         ));
         LinearLayout body = buildDangerBodyBox(ctx,
                 "Dengan mengaktifkan Bypass Total Izin Hapus /sdcard pada \"" + distro.getName() + "\", Nuxora melepas rem pengaman sepenuhnya.\n\n" +
-                "Kalau nanti seluruh file HP lenyap seketika, jangan nangis di pojokan sambil menyalahkan Nuxora—Anda sendiri yang rela menunggu 15 detik penuh demi mematikan rem ini.\n\n" +
-                "Tunggu hitungan mundur 5 detik selesai DAN centang pernyataan di bawah ini:"
+                "Kalau nanti seluruh file HP lenyap seketika, jangan nangis di pojokan sambil menyalahkan Nuxora—Anda sendiri yang rela menunggu 45 detik penuh demi mematikan rem ini.\n\n" +
+                "Tunggu hitungan mundur 15 detik selesai DAN centang pernyataan di bawah ini:"
         );
 
         CheckBox cbConfirm = new CheckBox(ctx);
@@ -889,7 +889,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batal (Aman)", null)
-                .setPositiveButton("Tunggu 5 detik…", (d, w) -> {
+                .setPositiveButton("Tunggu 15 detik…", (d, w) -> {
                     long now = System.currentTimeMillis();
                     distro.setBypassSdcardProtection(true);
                     distro.setBypassLastActivityAt(now);
@@ -903,7 +903,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 })
                 .create();
 
-        attachFiveSecondCountdown(dialog, "AKTIFKAN BYPASS (BERBAHAYA)", cbConfirm);
+        attachBypassCountdown(dialog, "AKTIFKAN BYPASS (BERBAHAYA)", cbConfirm);
         dialog.show();
     }
 
