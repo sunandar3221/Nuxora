@@ -336,10 +336,22 @@ public class SettingsFragment extends Fragment {
     }
 
     private void clearDirectory(File dir) {
-        if (dir != null && dir.isDirectory()) {
+        if (dir == null) return;
+        try {
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+                return;
+            }
+        } catch (Exception ignored) {}
+        if (dir.isDirectory()) {
             File[] files = dir.listFiles();
             if (files != null) {
                 for (File file : files) {
+                    try {
+                        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                            file.delete();
+                            continue;
+                        }
+                    } catch (Exception ignored) {}
                     if (file.isDirectory()) {
                         clearDirectory(file);
                     }

@@ -114,17 +114,44 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
     public synchronized List<InstalledDistro> getAllInstalledDistros() {
         List<InstalledDistro> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        Cursor cursor = db.query(TABLE_INSTALLED, null, null, null, null, null, COL_ID + " DESC");
+        try (Cursor cursor = db.query(TABLE_INSTALLED, null, null, null, null, null, COL_ID + " DESC")) {
+            if (cursor != null && cursor.moveToFirst()) {
+                do {
+                    InstalledDistro distro = new InstalledDistro();
+                    distro.setId(cursor.getLong(cursor.getColumnIndexOrThrow(COL_ID)));
+                    distro.setName(cursor.getString(cursor.getColumnIndexOrThrow(COL_NAME)));
+                    distro.setDistroKey(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISTRO_KEY)));
+                    distro.setRootfsPath(cursor.getString(cursor.getColumnIndexOrThrow(COL_ROOTFS_PATH)));
+                    String modeStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE));
+                    distro.setExecutionMode(ExecutionMode.valueOf(modeStr));
+                    distro.setRunning(cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_RUNNING)) == 1);
+                    distro.setMountSdcard(cursor.getInt(cursor.getColumnIndexOrThrow(COL_MOUNT_SDCARD)) == 1);
+                    distro.setInstalledAt(cursor.getLong(cursor.getColumnIndexOrThrow(COL_INSTALLED_AT)));
+                    distro.setDiskUsage(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISK_USAGE)));
+                    distro.setCustomShell(cursor.getString(cursor.getColumnIndexOrThrow(COL_CUSTOM_SHELL)));
+                    int userIdx = cursor.getColumnIndex(COL_DEFAULT_USER);
+                    if (userIdx >= 0 && !cursor.isNull(userIdx)) {
+                        distro.setDefaultUser(cursor.getString(userIdx));
+                    } else {
+                        distro.setDefaultUser("root");
+                    }
+                    list.add(distro);
+                } while (cursor.moveToNext());
+            }
+        }
+        return list;
+    }
 
-        if (cursor != null && cursor.moveToFirst()) {
-            do {
+    public synchronized InstalledDistro getDistroById(long id) {
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor cursor = db.query(TABLE_INSTALLED, null, COL_ID + "=?", new String[]{String.valueOf(id)}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
                 InstalledDistro distro = new InstalledDistro();
                 distro.setId(cursor.getLong(cursor.getColumnIndexOrThrow(COL_ID)));
                 distro.setName(cursor.getString(cursor.getColumnIndexOrThrow(COL_NAME)));
                 distro.setDistroKey(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISTRO_KEY)));
                 distro.setRootfsPath(cursor.getString(cursor.getColumnIndexOrThrow(COL_ROOTFS_PATH)));
-                String modeStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE));
-                distro.setExecutionMode(ExecutionMode.valueOf(modeStr));
+                distro.setExecutionMode(ExecutionMode.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE))));
                 distro.setRunning(cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_RUNNING)) == 1);
                 distro.setMountSdcard(cursor.getInt(cursor.getColumnIndexOrThrow(COL_MOUNT_SDCARD)) == 1);
                 distro.setInstalledAt(cursor.getLong(cursor.getColumnIndexOrThrow(COL_INSTALLED_AT)));
@@ -136,38 +163,9 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 } else {
                     distro.setDefaultUser("root");
                 }
-                list.add(distro);
-            } while (cursor.moveToNext());
-            cursor.close();
-        }
-        return list;
-    }
-
-    public synchronized InstalledDistro getDistroById(long id) {
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor cursor = db.query(TABLE_INSTALLED, null, COL_ID + "=?", new String[]{String.valueOf(id)}, null, null, null);
-        if (cursor != null && cursor.moveToFirst()) {
-            InstalledDistro distro = new InstalledDistro();
-            distro.setId(cursor.getLong(cursor.getColumnIndexOrThrow(COL_ID)));
-            distro.setName(cursor.getString(cursor.getColumnIndexOrThrow(COL_NAME)));
-            distro.setDistroKey(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISTRO_KEY)));
-            distro.setRootfsPath(cursor.getString(cursor.getColumnIndexOrThrow(COL_ROOTFS_PATH)));
-            distro.setExecutionMode(ExecutionMode.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE))));
-            distro.setRunning(cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_RUNNING)) == 1);
-            distro.setMountSdcard(cursor.getInt(cursor.getColumnIndexOrThrow(COL_MOUNT_SDCARD)) == 1);
-            distro.setInstalledAt(cursor.getLong(cursor.getColumnIndexOrThrow(COL_INSTALLED_AT)));
-            distro.setDiskUsage(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISK_USAGE)));
-            distro.setCustomShell(cursor.getString(cursor.getColumnIndexOrThrow(COL_CUSTOM_SHELL)));
-            int userIdx = cursor.getColumnIndex(COL_DEFAULT_USER);
-            if (userIdx >= 0 && !cursor.isNull(userIdx)) {
-                distro.setDefaultUser(cursor.getString(userIdx));
-            } else {
-                distro.setDefaultUser("root");
+                return distro;
             }
-            cursor.close();
-            return distro;
         }
-        if (cursor != null) cursor.close();
         return null;
     }
 }

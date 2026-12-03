@@ -189,6 +189,9 @@ public class InstallManager {
                 Uri localUri = Uri.parse(localFileUriString);
                 try (InputStream in = context.getContentResolver().openInputStream(localUri);
                      FileOutputStream out = new FileOutputStream(archiveFile)) {
+                    if (in == null) {
+                        throw new Exception("Tidak dapat membaca berkas lokal yang dipilih.");
+                    }
                     byte[] buf = new byte[32768];
                     int read;
                     while ((read = in.read(buf)) != -1) {
@@ -294,8 +297,8 @@ public class InstallManager {
             );
             installed.setMountSdcard(mountSd);
             installed.setCustomShell(distro.getDefaultShell());
-            installed.setDiskUsage(DeviceUtils.formatFileSize(targetRootfsDir.length()));
-            if (isDefaultUser) {
+            installed.setDiskUsage(DeviceUtils.formatFileSize(DeviceUtils.getDirectorySize(targetRootfsDir)));
+            if (isDefaultUser && setupUser && !newUsername.isEmpty()) {
                 installed.setDefaultUser(newUsername);
             } else {
                 installed.setDefaultUser("root");
@@ -516,7 +519,9 @@ public class InstallManager {
     }
 
     private void setStatus(String status) {
-        this.currentStatus = status;
+        synchronized (this) {
+            this.currentStatus = status;
+        }
         mainHandler.post(() -> {
             if (listener != null) {
                 listener.onStatus(status);
@@ -525,8 +530,10 @@ public class InstallManager {
     }
 
     private void setProgress(int percent, boolean indeterminate) {
-        this.currentProgress = percent;
-        this.isIndeterminate = indeterminate;
+        synchronized (this) {
+            this.currentProgress = percent;
+            this.isIndeterminate = indeterminate;
+        }
         mainHandler.post(() -> {
             if (listener != null) {
                 listener.onProgress(percent, indeterminate);

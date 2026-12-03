@@ -190,18 +190,15 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         distro.setRunning(willRun);
         dbHelper.updateRunningStatus(distro.getId(), willRun);
 
-        Intent serviceIntent = new Intent(requireContext(), LinuxService.class);
         if (willRun) {
-            serviceIntent.putExtra(LinuxService.EXTRA_DISTRO_NAME, distro.getName());
-            serviceIntent.putExtra(LinuxService.EXTRA_DISTRO_ID, distro.getId());
-            requireContext().startService(serviceIntent);
+            LinuxService.startTerminal(requireContext(), distro.getId(), distro.getName());
             Toast.makeText(requireContext(), distro.getName() + " dimulai.", Toast.LENGTH_SHORT).show();
         } else {
             if (distro.getExecutionMode() == ExecutionMode.ROOT) {
-                new ChrootManager(requireContext()).stopChroot(distro);
+                final Context appCtx = requireContext().getApplicationContext();
+                new Thread(() -> new ChrootManager(appCtx).stopChroot(distro)).start();
             }
-            serviceIntent.setAction(LinuxService.ACTION_STOP);
-            requireContext().startService(serviceIntent);
+            LinuxService.stopTerminal(requireContext());
             Toast.makeText(requireContext(), distro.getName() + " dihentikan.", Toast.LENGTH_SHORT).show();
         }
         adapter.notifyDataSetChanged();
@@ -213,12 +210,17 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setTitle("Hapus " + distro.getName() + "?")
                 .setMessage("Semua berkas dan data di dalam instalasi distro ini akan dihapus secara permanen.")
                 .setPositiveButton("Hapus", (dialog, which) -> {
-                    // Stop service if running
+                    final Context appCtx = requireContext().getApplicationContext();
                     if (distro.isRunning()) {
-                        onToggleStartStop(distro);
+                        distro.setRunning(false);
+                        dbHelper.updateRunningStatus(distro.getId(), false);
+                        LinuxService.stopTerminal(appCtx);
                     }
-                    // Delete files in background
+                    // Unmount chroot (if ROOT) then delete rootfs safely without following symlinks
                     new Thread(() -> {
+                        if (distro.getExecutionMode() == ExecutionMode.ROOT) {
+                            new ChrootManager(appCtx).stopChroot(distro);
+                        }
                         deleteRecursive(new File(distro.getRootfsPath()));
                     }).start();
 
@@ -231,6 +233,15 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
     }
 
     private void deleteRecursive(File fileOrDirectory) {
+        if (fileOrDirectory == null) return;
+        // CRITICAL: Never follow symbolic links (e.g., /root/sdcard -> /sdcard) to avoid deleting Android storage
+        try {
+            if (java.nio.file.Files.isSymbolicLink(fileOrDirectory.toPath())) {
+                fileOrDirectory.delete();
+                return;
+            }
+        } catch (Exception ignored) {}
+
         if (fileOrDirectory.isDirectory()) {
             File[] files = fileOrDirectory.listFiles();
             if (files != null) {

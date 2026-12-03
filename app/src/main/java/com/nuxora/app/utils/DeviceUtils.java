@@ -84,4 +84,30 @@ public class DeviceUtils {
         if (digitGroups >= units.length) digitGroups = units.length - 1;
         return String.format(Locale.US, "%.1f %s", bytes / Math.pow(1024, digitGroups), units[digitGroups]);
     }
+
+    /**
+     * Calculate directory size recursively without following symbolic links
+     */
+    public static long getDirectorySize(File dir) {
+        if (dir == null || !dir.exists()) return 0;
+        try {
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return 0;
+        } catch (Exception ignored) {}
+        if (!dir.isDirectory()) return dir.length();
+        long size = 0;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                try {
+                    if (java.nio.file.Files.isSymbolicLink(file.toPath())) continue;
+                } catch (Exception ignored) {}
+                if (file.isDirectory()) {
+                    size += getDirectorySize(file);
+                } else {
+                    size += file.length();
+                }
+            }
+        }
+        return size;
+    }
 }

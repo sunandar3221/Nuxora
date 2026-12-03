@@ -647,7 +647,7 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
     }
 
     private void updateTopBarTitle() {
-        if (activeSessions.isEmpty()) {
+        if (activeSessions.isEmpty() || currentSessionIndex < 0 || currentSessionIndex >= activeSessions.size()) {
             tvTerminalTitle.setText("Nuxora Terminal");
             return;
         }
@@ -784,7 +784,8 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
     @Override
     public void onTitleChanged(TerminalSession changedSession) {
         runOnUiThread(() -> {
-            if (changedSession == terminalSession && changedSession.getTitle() != null && !changedSession.getTitle().isEmpty()) {
+            if (changedSession == terminalSession && changedSession.getTitle() != null && !changedSession.getTitle().isEmpty()
+                    && currentSessionIndex >= 0 && currentSessionIndex < activeSessions.size() && distro != null) {
                 SessionTab cur = activeSessions.get(currentSessionIndex);
                 tvTerminalTitle.setText("#" + cur.id + " • " + distro.getName() + " - " + changedSession.getTitle());
             }
@@ -833,7 +834,8 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
     @Override
     public void onPasteTextFromClipboard(TerminalSession session) {
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip() != null) {
+        if (clipboard != null && clipboard.hasPrimaryClip() && clipboard.getPrimaryClip() != null
+                && clipboard.getPrimaryClip().getItemCount() > 0) {
             CharSequence text = clipboard.getPrimaryClip().getItemAt(0).getText();
             if (text != null) {
                 session.write(text.toString());

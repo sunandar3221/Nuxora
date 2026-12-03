@@ -312,87 +312,93 @@ public class ScriptGenerator {
         return "#!/bin/sh\n" +
                 "# Nuxora Protected rm wrapper\n" +
                 "REAL_RM=\"\"\n" +
-                "if [ -x \"/bin/busybox\" ] && /bin/busybox rm --help >/dev/null 2>&1; then\n" +
-                "    REAL_RM=\"/bin/busybox rm\"\n" +
-                "elif [ -x \"/usr/bin/rm.real\" ]; then\n" +
+                "if [ -x \"/usr/bin/rm.real\" ]; then\n" +
                 "    REAL_RM=\"/usr/bin/rm.real\"\n" +
                 "elif [ -x \"/bin/rm.real\" ]; then\n" +
                 "    REAL_RM=\"/bin/rm.real\"\n" +
-                "elif [ -x \"/usr/bin/rm\" ] && [ \"/usr/bin/rm\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/busybox.real\" ] && /bin/busybox.real rm --help >/dev/null 2>&1; then\n" +
+                "    REAL_RM=\"/bin/busybox.real rm\"\n" +
+                "elif [ -x \"/usr/bin/busybox.real\" ] && /usr/bin/busybox.real rm --help >/dev/null 2>&1; then\n" +
+                "    REAL_RM=\"/usr/bin/busybox.real rm\"\n" +
+                "elif [ -x \"/bin/busybox\" ] && ! grep -q \"Nuxora Protected\" \"/bin/busybox\" 2>/dev/null && /bin/busybox rm --help >/dev/null 2>&1; then\n" +
+                "    REAL_RM=\"/bin/busybox rm\"\n" +
+                "elif [ -x \"/usr/bin/rm\" ] && [ \"/usr/bin/rm\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/usr/bin/rm\" 2>/dev/null; then\n" +
                 "    REAL_RM=\"/usr/bin/rm\"\n" +
-                "elif [ -x \"/bin/rm\" ] && [ \"/bin/rm\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/rm\" ] && [ \"/bin/rm\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/bin/rm\" 2>/dev/null; then\n" +
                 "    REAL_RM=\"/bin/rm\"\n" +
                 "else\n" +
-                "    REAL_RM=\"rm\"\n" +
+                "    echo \"[Nuxora Security] Binary rm asli tidak ditemukan!\" >&2\n" +
+                "    exit 1\n" +
                 "fi\n" +
                 "\n" +
                 "is_protected_target() {\n" +
-                "    target=\"$(echo \"$1\" | sed 's:/*$::')\"\n" +
+                "    target=\"$(printf '%s' \"$1\" | sed 's:/*$::')\"\n" +
                 "    [ -z \"$target\" ] && target=\"/\"\n" +
                 "    case \"$target\" in\n" +
-                "        /|/*|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/*|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
+                "        /|'/*'|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
                 "            return 0\n" +
                 "            ;;\n" +
                 "    esac\n" +
                 "    return 1\n" +
                 "}\n" +
                 "\n" +
-                "FILTERED_ARGS=\"\"\n" +
                 "has_blocked=0\n" +
-                "for arg in \"$@\"; do\n" +
-                "    case \"$arg\" in\n" +
-                "        -*)\n" +
-                "            FILTERED_ARGS=\"$FILTERED_ARGS \\\"$arg\\\"\"\n" +
-                "            ;;\n" +
-                "        *)\n" +
-                "            if is_protected_target \"$arg\"; then\n" +
-                "                echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                has_blocked=1\n" +
-                "            else\n" +
-                "                FILTERED_ARGS=\"$FILTERED_ARGS \\\"$arg\\\"\"\n" +
-                "            fi\n" +
-                "            ;;\n" +
-                "    esac\n" +
-                "done\n" +
-                "\n" +
                 "has_operands=0\n" +
-                "for a in $FILTERED_ARGS; do\n" +
-                "    case \"$a\" in\n" +
-                "        \\\"-*)\n" +
-                "            ;;\n" +
-                "        *)\n" +
+                "end_opts=0\n" +
+                "first=1\n" +
+                "for arg in \"$@\"; do\n" +
+                "    if [ \"$first\" -eq 1 ]; then\n" +
+                "        set --\n" +
+                "        first=0\n" +
+                "    fi\n" +
+                "    if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
+                "        end_opts=1\n" +
+                "        set -- \"$@\" \"$arg\"\n" +
+                "    elif [ \"$end_opts\" -eq 0 ] && case \"$arg\" in -*) true ;; *) false ;; esac; then\n" +
+                "        set -- \"$@\" \"$arg\"\n" +
+                "    else\n" +
+                "        if is_protected_target \"$arg\"; then\n" +
+                "            echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "            has_blocked=1\n" +
+                "        else\n" +
                 "            has_operands=1\n" +
-                "            ;;\n" +
-                "    esac\n" +
+                "            set -- \"$@\" \"$arg\"\n" +
+                "        fi\n" +
+                "    fi\n" +
                 "done\n" +
                 "\n" +
                 "if [ \"$has_blocked\" -eq 1 ] && [ \"$has_operands\" -eq 0 ]; then\n" +
                 "    exit 1\n" +
                 "fi\n" +
                 "\n" +
-                "if [ -z \"$FILTERED_ARGS\" ]; then\n" +
+                "if [ $# -eq 0 ]; then\n" +
                 "    exit 1\n" +
                 "fi\n" +
                 "\n" +
-                "eval \"$REAL_RM $FILTERED_ARGS\"\n";
+                "exec $REAL_RM \"$@\"\n";
     }
 
     private static String getRmdirWrapperContent() {
         return "#!/bin/sh\n" +
                 "# Nuxora Protected rmdir wrapper\n" +
                 "REAL_RMDIR=\"\"\n" +
-                "if [ -x \"/bin/busybox\" ] && /bin/busybox rmdir --help >/dev/null 2>&1; then\n" +
-                "    REAL_RMDIR=\"/bin/busybox rmdir\"\n" +
-                "elif [ -x \"/usr/bin/rmdir.real\" ]; then\n" +
+                "if [ -x \"/usr/bin/rmdir.real\" ]; then\n" +
                 "    REAL_RMDIR=\"/usr/bin/rmdir.real\"\n" +
                 "elif [ -x \"/bin/rmdir.real\" ]; then\n" +
                 "    REAL_RMDIR=\"/bin/rmdir.real\"\n" +
-                "elif [ -x \"/usr/bin/rmdir\" ] && [ \"/usr/bin/rmdir\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/busybox.real\" ] && /bin/busybox.real rmdir --help >/dev/null 2>&1; then\n" +
+                "    REAL_RMDIR=\"/bin/busybox.real rmdir\"\n" +
+                "elif [ -x \"/usr/bin/busybox.real\" ] && /usr/bin/busybox.real rmdir --help >/dev/null 2>&1; then\n" +
+                "    REAL_RMDIR=\"/usr/bin/busybox.real rmdir\"\n" +
+                "elif [ -x \"/bin/busybox\" ] && ! grep -q \"Nuxora Protected\" \"/bin/busybox\" 2>/dev/null && /bin/busybox rmdir --help >/dev/null 2>&1; then\n" +
+                "    REAL_RMDIR=\"/bin/busybox rmdir\"\n" +
+                "elif [ -x \"/usr/bin/rmdir\" ] && [ \"/usr/bin/rmdir\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/usr/bin/rmdir\" 2>/dev/null; then\n" +
                 "    REAL_RMDIR=\"/usr/bin/rmdir\"\n" +
-                "elif [ -x \"/bin/rmdir\" ] && [ \"/bin/rmdir\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/rmdir\" ] && [ \"/bin/rmdir\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/bin/rmdir\" 2>/dev/null; then\n" +
                 "    REAL_RMDIR=\"/bin/rmdir\"\n" +
                 "else\n" +
-                "    REAL_RMDIR=\"rmdir\"\n" +
+                "    echo \"[Nuxora Security] Binary rmdir asli tidak ditemukan!\" >&2\n" +
+                "    exit 1\n" +
                 "fi\n" +
                 "\n" +
                 "for arg in \"$@\"; do\n" +
@@ -400,10 +406,10 @@ public class ScriptGenerator {
                 "        -*)\n" +
                 "            ;;\n" +
                 "        *)\n" +
-                "            target=\"$(echo \"$arg\" | sed 's:/*$::')\"\n" +
+                "            target=\"$(printf '%s' \"$arg\" | sed 's:/*$::')\"\n" +
                 "            [ -z \"$target\" ] && target=\"/\"\n" +
                 "            case \"$target\" in\n" +
-                "                /|/*|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/*|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
+                "                /|'/*'|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
                 "                    echo \"[Nuxora Security] Penghapusan direktori '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
                 "                    exit 1\n" +
                 "                    ;;\n" +
@@ -419,18 +425,23 @@ public class ScriptGenerator {
         return "#!/bin/sh\n" +
                 "# Nuxora Protected unlink wrapper\n" +
                 "REAL_UNLINK=\"\"\n" +
-                "if [ -x \"/bin/busybox\" ] && /bin/busybox unlink --help >/dev/null 2>&1; then\n" +
-                "    REAL_UNLINK=\"/bin/busybox unlink\"\n" +
-                "elif [ -x \"/usr/bin/unlink.real\" ]; then\n" +
+                "if [ -x \"/usr/bin/unlink.real\" ]; then\n" +
                 "    REAL_UNLINK=\"/usr/bin/unlink.real\"\n" +
                 "elif [ -x \"/bin/unlink.real\" ]; then\n" +
                 "    REAL_UNLINK=\"/bin/unlink.real\"\n" +
-                "elif [ -x \"/usr/bin/unlink\" ] && [ \"/usr/bin/unlink\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/busybox.real\" ] && /bin/busybox.real unlink --help >/dev/null 2>&1; then\n" +
+                "    REAL_UNLINK=\"/bin/busybox.real unlink\"\n" +
+                "elif [ -x \"/usr/bin/busybox.real\" ] && /usr/bin/busybox.real unlink --help >/dev/null 2>&1; then\n" +
+                "    REAL_UNLINK=\"/usr/bin/busybox.real unlink\"\n" +
+                "elif [ -x \"/bin/busybox\" ] && ! grep -q \"Nuxora Protected\" \"/bin/busybox\" 2>/dev/null && /bin/busybox unlink --help >/dev/null 2>&1; then\n" +
+                "    REAL_UNLINK=\"/bin/busybox unlink\"\n" +
+                "elif [ -x \"/usr/bin/unlink\" ] && [ \"/usr/bin/unlink\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/usr/bin/unlink\" 2>/dev/null; then\n" +
                 "    REAL_UNLINK=\"/usr/bin/unlink\"\n" +
-                "elif [ -x \"/bin/unlink\" ] && [ \"/bin/unlink\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/unlink\" ] && [ \"/bin/unlink\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/bin/unlink\" 2>/dev/null; then\n" +
                 "    REAL_UNLINK=\"/bin/unlink\"\n" +
                 "else\n" +
-                "    REAL_UNLINK=\"unlink\"\n" +
+                "    echo \"[Nuxora Security] Binary unlink asli tidak ditemukan!\" >&2\n" +
+                "    exit 1\n" +
                 "fi\n" +
                 "\n" +
                 "for arg in \"$@\"; do\n" +
@@ -438,10 +449,10 @@ public class ScriptGenerator {
                 "        -*)\n" +
                 "            ;;\n" +
                 "        *)\n" +
-                "            target=\"$(echo \"$arg\" | sed 's:/*$::')\"\n" +
+                "            target=\"$(printf '%s' \"$arg\" | sed 's:/*$::')\"\n" +
                 "            [ -z \"$target\" ] && target=\"/\"\n" +
                 "            case \"$target\" in\n" +
-                "                /|/*|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/*|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
+                "                /|'/*'|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
                 "                    echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
                 "                    exit 1\n" +
                 "                    ;;\n" +
@@ -457,18 +468,23 @@ public class ScriptGenerator {
         return "#!/bin/sh\n" +
                 "# Nuxora Protected find wrapper\n" +
                 "REAL_FIND=\"\"\n" +
-                "if [ -x \"/bin/busybox\" ] && /bin/busybox find --help >/dev/null 2>&1; then\n" +
-                "    REAL_FIND=\"/bin/busybox find\"\n" +
-                "elif [ -x \"/usr/bin/find.real\" ]; then\n" +
+                "if [ -x \"/usr/bin/find.real\" ]; then\n" +
                 "    REAL_FIND=\"/usr/bin/find.real\"\n" +
                 "elif [ -x \"/bin/find.real\" ]; then\n" +
                 "    REAL_FIND=\"/bin/find.real\"\n" +
-                "elif [ -x \"/usr/bin/find\" ] && [ \"/usr/bin/find\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/busybox.real\" ] && /bin/busybox.real find --help >/dev/null 2>&1; then\n" +
+                "    REAL_FIND=\"/bin/busybox.real find\"\n" +
+                "elif [ -x \"/usr/bin/busybox.real\" ] && /usr/bin/busybox.real find --help >/dev/null 2>&1; then\n" +
+                "    REAL_FIND=\"/usr/bin/busybox.real find\"\n" +
+                "elif [ -x \"/bin/busybox\" ] && ! grep -q \"Nuxora Protected\" \"/bin/busybox\" 2>/dev/null && /bin/busybox find --help >/dev/null 2>&1; then\n" +
+                "    REAL_FIND=\"/bin/busybox find\"\n" +
+                "elif [ -x \"/usr/bin/find\" ] && [ \"/usr/bin/find\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/usr/bin/find\" 2>/dev/null; then\n" +
                 "    REAL_FIND=\"/usr/bin/find\"\n" +
-                "elif [ -x \"/bin/find\" ] && [ \"/bin/find\" != \"$0\" ]; then\n" +
+                "elif [ -x \"/bin/find\" ] && [ \"/bin/find\" != \"$0\" ] && ! grep -q \"Nuxora Protected\" \"/bin/find\" 2>/dev/null; then\n" +
                 "    REAL_FIND=\"/bin/find\"\n" +
                 "else\n" +
-                "    REAL_FIND=\"find\"\n" +
+                "    echo \"[Nuxora Security] Binary find asli tidak ditemukan!\" >&2\n" +
+                "    exit 1\n" +
                 "fi\n" +
                 "\n" +
                 "has_delete=0\n" +
@@ -484,15 +500,16 @@ public class ScriptGenerator {
                 "if [ \"$has_delete\" -eq 1 ]; then\n" +
                 "    cur_pwd=\"$(pwd 2>/dev/null)\"\n" +
                 "    case \"$cur_pwd\" in\n" +
-                "        /|/root|/home/*|/sdcard|/mnt/sdcard|/storage)\n" +
+                "        /|/root|/home/*|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0)\n" +
                 "            echo \"[Nuxora Security] Perintah find dengan -delete pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
                 "            exit 1\n" +
                 "            ;;\n" +
                 "    esac\n" +
                 "    for arg in \"$@\"; do\n" +
-                "        clean=\"$(echo \"$arg\" | sed 's:/*$::')\"\n" +
+                "        clean=\"$(printf '%s' \"$arg\" | sed 's:/*$::')\"\n" +
+                "        [ -z \"$clean\" ] && clean=\"/\"\n" +
                 "        case \"$clean\" in\n" +
-                "            /|/*|*sdcard*|/storage|/storage/*|/mnt/sdcard)\n" +
+                "            /|'/*'|*sdcard*|/storage|/storage/emulated|/storage/emulated/0|/mnt/sdcard)\n" +
                 "                echo \"[Nuxora Security] Perintah find dengan -delete pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
                 "                exit 1\n" +
                 "                ;;\n" +

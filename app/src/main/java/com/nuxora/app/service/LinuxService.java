@@ -49,6 +49,10 @@ public class LinuxService extends Service {
     private PowerManager.WakeLock wakeLock;
     private boolean isTerminalActive = false;
     private boolean isInstallActive = false;
+    private String lastInstallDistroName = "Distro Linux";
+    private String lastInstallStatusText = "Sedang memproses...";
+    private int lastInstallPercent = 0;
+    private boolean lastInstallIndeterminate = true;
 
     private NotificationManager notificationManager;
 
@@ -65,9 +69,11 @@ public class LinuxService extends Service {
     }
 
     public static void stopTerminal(Context context) {
-        Intent intent = new Intent(context, LinuxService.class);
-        intent.setAction(ACTION_STOP_TERMINAL);
-        context.startService(intent);
+        try {
+            Intent intent = new Intent(context, LinuxService.class);
+            intent.setAction(ACTION_STOP_TERMINAL);
+            context.startService(intent);
+        } catch (Exception ignored) {}
     }
 
     public static void startInstall(Context context, String distroName) {
@@ -82,19 +88,23 @@ public class LinuxService extends Service {
     }
 
     public static void updateInstallProgress(Context context, String distroName, String statusText, int percent, boolean isIndeterminate) {
-        Intent intent = new Intent(context, LinuxService.class);
-        intent.setAction(ACTION_UPDATE_INSTALL);
-        intent.putExtra(EXTRA_DISTRO_NAME, distroName);
-        intent.putExtra(EXTRA_PROGRESS_TEXT, statusText);
-        intent.putExtra(EXTRA_PROGRESS_PERCENT, percent);
-        intent.putExtra(EXTRA_IS_INDETERMINATE, isIndeterminate);
-        context.startService(intent);
+        try {
+            Intent intent = new Intent(context, LinuxService.class);
+            intent.setAction(ACTION_UPDATE_INSTALL);
+            intent.putExtra(EXTRA_DISTRO_NAME, distroName);
+            intent.putExtra(EXTRA_PROGRESS_TEXT, statusText);
+            intent.putExtra(EXTRA_PROGRESS_PERCENT, percent);
+            intent.putExtra(EXTRA_IS_INDETERMINATE, isIndeterminate);
+            context.startService(intent);
+        } catch (Exception ignored) {}
     }
 
     public static void stopInstall(Context context) {
-        Intent intent = new Intent(context, LinuxService.class);
-        intent.setAction(ACTION_STOP_INSTALL);
-        context.startService(intent);
+        try {
+            Intent intent = new Intent(context, LinuxService.class);
+            intent.setAction(ACTION_STOP_INSTALL);
+            context.startService(intent);
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -151,9 +161,13 @@ public class LinuxService extends Service {
                 if (notificationManager != null) {
                     notificationManager.cancel(NOTIF_ID_TERMINAL);
                 }
-                stopForeground(true);
-                releaseWakeLock();
-                checkStopSelf();
+                if (isInstallActive) {
+                    Notification installNotif = buildInstallNotification(
+                            lastInstallDistroName, lastInstallStatusText, lastInstallPercent, lastInstallIndeterminate);
+                    startForeground(NOTIF_ID_INSTALL, installNotif);
+                } else {
+                    checkStopSelf();
+                }
 
                 // 4. Kirim siaran bahwa terminal telah dihentikan
                 Intent stoppedIntent = new Intent(ACTION_STOP_TERMINAL);
@@ -167,8 +181,12 @@ public class LinuxService extends Service {
                 if (distroName == null) distroName = "Distro Linux";
 
                 isInstallActive = true;
+                lastInstallDistroName = distroName;
+                lastInstallStatusText = "Menyiapkan instalasi...";
+                lastInstallPercent = 0;
+                lastInstallIndeterminate = true;
                 acquireWakeLock();
-                Notification notif = buildInstallNotification(distroName, "Menyiapkan instalasi...", 0, true);
+                Notification notif = buildInstallNotification(distroName, lastInstallStatusText, 0, true);
                 if (!isTerminalActive) {
                     startForeground(NOTIF_ID_INSTALL, notif);
                 } else {
@@ -187,6 +205,11 @@ public class LinuxService extends Service {
                     if (statusText == null) statusText = "Sedang memproses...";
                     int percent = intent.getIntExtra(EXTRA_PROGRESS_PERCENT, 0);
                     boolean isIndeterminate = intent.getBooleanExtra(EXTRA_IS_INDETERMINATE, false);
+
+                    lastInstallDistroName = distroName;
+                    lastInstallStatusText = statusText;
+                    lastInstallPercent = percent;
+                    lastInstallIndeterminate = isIndeterminate;
 
                     Notification notif = buildInstallNotification(distroName, statusText, percent, isIndeterminate);
                     if (notificationManager != null) {
@@ -218,7 +241,10 @@ public class LinuxService extends Service {
     }
 
     private synchronized void acquireWakeLock() {
-        if (wakeLock == null) {
+        boolean useWakeLock = getSharedPreferences("nuxora_prefs", MODE_PRIVATE)
+                .getBoolean("pref_wakelock", true);
+        if (!useWakeLock) return;
+        if (wakeLock == null || !wakeLock.isHeld()) {
             PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (powerManager != null) {
                 wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nuxora::RunningWakeLock");
@@ -228,8 +254,10 @@ public class LinuxService extends Service {
     }
 
     private synchronized void releaseWakeLock() {
-        if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
+        if (wakeLock != null) {
+            if (wakeLock.isHeld()) {
+                wakeLock.release();
+            }
             wakeLock = null;
         }
     }
