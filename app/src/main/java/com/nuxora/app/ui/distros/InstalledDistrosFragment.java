@@ -10,13 +10,16 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CountDownTimer;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -43,7 +46,10 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public class InstalledDistrosFragment extends Fragment implements InstalledDistrosAdapter.OnDistroActionListener {
 
@@ -220,9 +226,11 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         int pad = (int) (20 * density);
         int padSm = (int) (12 * density);
 
+        ScrollView scrollView = new ScrollView(ctx);
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(pad, padSm, pad, padSm);
+        scrollView.addView(root);
 
         // Info subtitle
         TextView tvInfo = new TextView(ctx);
@@ -240,8 +248,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
 
         LinearLayout mountTextCol = new LinearLayout(ctx);
         mountTextCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams flexParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mountTextCol.setLayoutParams(flexParams);
+        mountTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvMountTitle = new TextView(ctx);
         tvMountTitle.setText("Mount Penyimpanan Internal (/sdcard)");
@@ -267,14 +274,122 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         mountRow.addView(switchMount);
         root.addView(mountRow);
 
-        // 2. Danger Zone Card: Bypass Perlindungan Hapus /sdcard
+        // 2. Whitelist Folder /sdcard yang Diizinkan Hapus
+        LinearLayout allowBox = new LinearLayout(ctx);
+        allowBox.setOrientation(LinearLayout.VERTICAL);
+        allowBox.setPadding(padSm, padSm, padSm, padSm);
+        GradientDrawable allowBg = new GradientDrawable();
+        allowBg.setColor(Color.parseColor("#0F0EA5E9"));
+        allowBg.setCornerRadius(12 * density);
+        allowBg.setStroke((int) (1 * density), Color.parseColor("#38BDF8"));
+        allowBox.setBackground(allowBg);
+        LinearLayout.LayoutParams allowBoxParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        allowBoxParams.bottomMargin = padSm;
+        allowBox.setLayoutParams(allowBoxParams);
+
+        TextView tvAllowTitle = new TextView(ctx);
+        tvAllowTitle.setText("Folder /sdcard Diizinkan Hapus (Whitelist)");
+        tvAllowTitle.setTextSize(14f);
+        tvAllowTitle.setTypeface(null, Typeface.BOLD);
+        allowBox.addView(tvAllowTitle);
+
+        TextView tvAllowDesc = new TextView(ctx);
+        tvAllowDesc.setText("Secara default seluruh /sdcard dan semua subfoldernya dilindungi dari penghapusan. Pilih folder tertentu di bawah ini yang boleh dihapus dari Linux.");
+        tvAllowDesc.setTextSize(12f);
+        tvAllowDesc.setTextColor(Color.parseColor("#64748B"));
+        tvAllowDesc.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
+        allowBox.addView(tvAllowDesc);
+
+        final LinearLayout allowedListContainer = new LinearLayout(ctx);
+        allowedListContainer.setOrientation(LinearLayout.VERTICAL);
+        allowBox.addView(allowedListContainer);
+
+        final Runnable refreshAllowedList = new Runnable() {
+            @Override
+            public void run() {
+                allowedListContainer.removeAllViews();
+                List<String> folders = parseAllowedFolders(distro.getAllowedSdcardFolders());
+                if (folders.isEmpty()) {
+                    TextView tvEmpty = new TextView(ctx);
+                    tvEmpty.setText("Belum ada folder yang diizinkan (Semua /sdcard & subfolder terlindungi).");
+                    tvEmpty.setTextSize(12f);
+                    tvEmpty.setTextColor(Color.parseColor("#64748B"));
+                    tvEmpty.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
+                    allowedListContainer.addView(tvEmpty);
+                } else {
+                    for (String folder : folders) {
+                        LinearLayout row = new LinearLayout(ctx);
+                        row.setOrientation(LinearLayout.HORIZONTAL);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        row.setPadding((int) (8 * density), (int) (4 * density), (int) (4 * density), (int) (4 * density));
+                        GradientDrawable itemBg = new GradientDrawable();
+                        itemBg.setColor(Color.parseColor("#1A38BDF8"));
+                        itemBg.setCornerRadius(8 * density);
+                        row.setBackground(itemBg);
+                        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        rowParams.bottomMargin = (int) (6 * density);
+                        row.setLayoutParams(rowParams);
+
+                        TextView tvPath = new TextView(ctx);
+                        tvPath.setText("/sdcard/" + folder);
+                        tvPath.setTextSize(13f);
+                        tvPath.setTypeface(Typeface.MONOSPACE);
+                        tvPath.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        row.addView(tvPath);
+
+                        MaterialButton btnRemove = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+                        btnRemove.setText("Hapus");
+                        btnRemove.setTextSize(11f);
+                        btnRemove.setTextColor(Color.parseColor("#DC2626"));
+                        btnRemove.setPadding((int) (10 * density), 0, (int) (10 * density), 0);
+                        btnRemove.setMinimumHeight((int) (32 * density));
+                        btnRemove.setOnClickListener(v -> {
+                            List<String> updated = parseAllowedFolders(distro.getAllowedSdcardFolders());
+                            updated.remove(folder);
+                            saveAllowedFolders(distro, updated);
+                            this.run();
+                        });
+                        row.addView(btnRemove);
+                        allowedListContainer.addView(row);
+                    }
+                }
+            }
+        };
+        refreshAllowedList.run();
+
+        LinearLayout allowBtnRow = new LinearLayout(ctx);
+        allowBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        allowBtnRow.setPadding(0, (int) (6 * density), 0, 0);
+
+        MaterialButton btnBrowseSdcard = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonTonalStyle);
+        btnBrowseSdcard.setText("Pilih Folder");
+        btnBrowseSdcard.setTextSize(12f);
+        LinearLayout.LayoutParams btnP1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        btnP1.setMarginEnd((int) (6 * density));
+        btnBrowseSdcard.setLayoutParams(btnP1);
+        btnBrowseSdcard.setOnClickListener(v -> showSdcardFolderBrowser(distro, "", refreshAllowedList));
+        allowBtnRow.addView(btnBrowseSdcard);
+
+        MaterialButton btnAddManual = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        btnAddManual.setText("+ Path Manual");
+        btnAddManual.setTextSize(12f);
+        btnAddManual.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnAddManual.setOnClickListener(v -> showAddManualSdcardFolderDialog(distro, refreshAllowedList));
+        allowBtnRow.addView(btnAddManual);
+
+        allowBox.addView(allowBtnRow);
+        root.addView(allowBox);
+
+        // 3. Danger Zone Card: Bypass Perlindungan Hapus /sdcard
         LinearLayout dangerBox = new LinearLayout(ctx);
         dangerBox.setOrientation(LinearLayout.VERTICAL);
         dangerBox.setPadding(padSm, padSm, padSm, padSm);
         GradientDrawable dangerBg = new GradientDrawable();
-        dangerBg.setColor(Color.parseColor("#14DC2626"));
+        dangerBg.setColor(Color.parseColor("#1ADC2626"));
         dangerBg.setCornerRadius(12 * density);
-        dangerBg.setStroke((int) (1.5f * density), Color.parseColor("#DC2626"));
+        dangerBg.setStroke((int) (2f * density), Color.parseColor("#DC2626"));
         dangerBox.setBackground(dangerBg);
 
         LinearLayout dangerHeader = new LinearLayout(ctx);
@@ -283,13 +398,13 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
 
         ImageView ivWarn = new ImageView(ctx);
         ivWarn.setImageResource(R.drawable.ic_warning_red);
-        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams((int) (26 * density), (int) (26 * density));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams((int) (28 * density), (int) (28 * density));
         iconParams.setMarginEnd((int) (8 * density));
         ivWarn.setLayoutParams(iconParams);
         dangerHeader.addView(ivWarn);
 
         TextView tvDangerTitle = new TextView(ctx);
-        tvDangerTitle.setText("ZONA BERBAHAYA");
+        tvDangerTitle.setText("ZONA BERBAHAYA TINGKAT TINGGI");
         tvDangerTitle.setTextColor(Color.parseColor("#DC2626"));
         tvDangerTitle.setTextSize(13f);
         tvDangerTitle.setTypeface(null, Typeface.BOLD);
@@ -306,16 +421,16 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         bypassTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvBypassTitle = new TextView(ctx);
-        tvBypassTitle.setText("Bypass Izin Hapus /sdcard");
+        tvBypassTitle.setText("Bypass Total Izin Hapus /sdcard");
         tvBypassTitle.setTextSize(14f);
         tvBypassTitle.setTypeface(null, Typeface.BOLD);
         tvBypassTitle.setTextColor(Color.parseColor("#DC2626"));
         bypassTextCol.addView(tvBypassTitle);
 
         TextView tvBypassDesc = new TextView(ctx);
-        tvBypassDesc.setText("Matikan perlindungan rm, rmdir, unlink, find, rsync, & Python agar dapat menghapus /sdcard secara langsung. SANGAT BERBAHAYA!");
+        tvBypassDesc.setText("Matikan SELURUH perlindungan rm, rmdir, unlink, find, rsync, & Python untuk seluruh /sdcard. SANGAT BERBAHAYA!");
         tvBypassDesc.setTextSize(12f);
-        tvBypassDesc.setTextColor(Color.parseColor("#991B1B"));
+        tvBypassDesc.setTextColor(Color.parseColor("#B91C1C"));
         bypassTextCol.addView(tvBypassDesc);
 
         final MaterialSwitch switchBypass = new MaterialSwitch(ctx);
@@ -325,7 +440,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         switchBypass.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (programmaticChange[0]) return;
             if (isChecked) {
-                // Revert immediately until user passes all 3 danger warnings
+                // Revert immediately until user passes all 3 danger warnings + 5s countdowns
                 programmaticChange[0] = true;
                 switchBypass.setChecked(false);
                 programmaticChange[0] = false;
@@ -346,91 +461,395 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
 
         new MaterialAlertDialogBuilder(ctx)
                 .setTitle("Pengaturan Distro: " + distro.getName())
-                .setView(root)
+                .setView(scrollView)
                 .setPositiveButton("Selesai", null)
                 .show();
     }
 
-    private LinearLayout buildRedWarningHeader(Context ctx, String title) {
+    private List<String> parseAllowedFolders(String raw) {
+        Set<String> set = new LinkedHashSet<>();
+        if (raw != null && !raw.trim().isEmpty()) {
+            for (String line : raw.split("\\r?\\n")) {
+                String norm = ScriptGenerator.normalizeAllowedSdcardRelativePath(line);
+                if (!norm.isEmpty()) {
+                    set.add(norm);
+                }
+            }
+        }
+        return new ArrayList<>(set);
+    }
+
+    private void saveAllowedFolders(InstalledDistro distro, List<String> folders) {
+        StringBuilder sb = new StringBuilder();
+        for (String f : folders) {
+            String norm = ScriptGenerator.normalizeAllowedSdcardRelativePath(f);
+            if (!norm.isEmpty()) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(norm);
+            }
+        }
+        String serialized = sb.toString();
+        distro.setAllowedSdcardFolders(serialized);
+        dbHelper.updateAllowedSdcardFolders(distro.getId(), serialized);
+        ScriptGenerator.setAllowedSdcardFolders(new File(distro.getRootfsPath()), serialized);
+    }
+
+    private void showSdcardFolderBrowser(InstalledDistro distro, String relativeSubPath, Runnable onUpdated) {
+        Context ctx = requireContext();
+        File sdRoot = new File("/storage/emulated/0");
+        if (!sdRoot.exists() || !sdRoot.canRead()) {
+            sdRoot = new File("/sdcard");
+        }
+        File currentDir = (relativeSubPath == null || relativeSubPath.isEmpty())
+                ? sdRoot
+                : new File(sdRoot, relativeSubPath);
+
+        if (!currentDir.exists() || !currentDir.canRead()) {
+            Toast.makeText(ctx, "Tidak dapat membaca /sdcard. Pastikan izin penyimpanan sudah diberikan atau gunakan '+ Path Manual'.", Toast.LENGTH_LONG).show();
+            showAddManualSdcardFolderDialog(distro, onUpdated);
+            return;
+        }
+
+        File[] children = currentDir.listFiles();
+        List<File> subDirs = new ArrayList<>();
+        if (children != null) {
+            for (File f : children) {
+                if (f.isDirectory() && !f.getName().startsWith(".")) {
+                    subDirs.add(f);
+                }
+            }
+            subDirs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        }
+
+        List<String> labels = new ArrayList<>();
+        final boolean hasParent = relativeSubPath != null && !relativeSubPath.isEmpty();
+        if (hasParent) {
+            labels.add("⬅ Kembali ke folder induk");
+        }
+        for (File d : subDirs) {
+            labels.add("📁 " + d.getName());
+        }
+
+        String displayTitle = hasParent ? "/sdcard/" + relativeSubPath : "Pilih Folder di /sdcard";
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(ctx)
+                .setTitle(displayTitle)
+                .setNegativeButton("Tutup", null);
+
+        if (hasParent) {
+            builder.setPositiveButton("Izinkan Folder Ini", (d, w) -> {
+                List<String> updated = parseAllowedFolders(distro.getAllowedSdcardFolders());
+                if (!updated.contains(relativeSubPath)) {
+                    updated.add(relativeSubPath);
+                    saveAllowedFolders(distro, updated);
+                    onUpdated.run();
+                    Toast.makeText(ctx, "Folder /sdcard/" + relativeSubPath + " diizinkan untuk dihapus.", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(ctx, "Folder ini sudah ada di daftar izin.", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+
+        if (labels.isEmpty()) {
+            builder.setMessage("Tidak ada subfolder di dalam direktori ini." + (hasParent ? "\nTekan 'Izinkan Folder Ini' untuk menambahkan /sdcard/" + relativeSubPath + "." : ""));
+        } else {
+            builder.setItems(labels.toArray(new String[0]), (d, which) -> {
+                if (hasParent && which == 0) {
+                    int idx = relativeSubPath.lastIndexOf('/');
+                    String parentRel = idx > 0 ? relativeSubPath.substring(0, idx) : "";
+                    showSdcardFolderBrowser(distro, parentRel, onUpdated);
+                } else {
+                    int dirIdx = hasParent ? (which - 1) : which;
+                    File chosen = subDirs.get(dirIdx);
+                    String nextRel = hasParent ? (relativeSubPath + "/" + chosen.getName()) : chosen.getName();
+                    showSdcardFolderBrowser(distro, nextRel, onUpdated);
+                }
+            });
+        }
+        builder.show();
+    }
+
+    private void showAddManualSdcardFolderDialog(InstalledDistro distro, Runnable onUpdated) {
+        Context ctx = requireContext();
         float density = ctx.getResources().getDisplayMetrics().density;
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding((int) (20 * density), (int) (18 * density), (int) (20 * density), (int) (8 * density));
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (20 * density), (int) (12 * density), (int) (20 * density), (int) (4 * density));
+
+        TextView tvHint = new TextView(ctx);
+        tvHint.setText("Masukkan nama folder/subfolder di dalam /sdcard yang ingin diizinkan hapus (contoh: Download/temp atau NuxoraWork):");
+        tvHint.setTextSize(13f);
+        box.addView(tvHint);
+
+        EditText etPath = new EditText(ctx);
+        etPath.setHint("Download/temp");
+        etPath.setSingleLine(true);
+        box.addView(etPath);
+
+        new MaterialAlertDialogBuilder(ctx)
+                .setTitle("Tambah Folder /sdcard Diizinkan")
+                .setView(box)
+                .setNegativeButton("Batal", null)
+                .setPositiveButton("Tambahkan", (d, w) -> {
+                    String norm = ScriptGenerator.normalizeAllowedSdcardRelativePath(etPath.getText().toString());
+                    if (norm.isEmpty()) {
+                        Toast.makeText(ctx, "Path tidak valid. Masukkan nama subfolder di dalam /sdcard.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    List<String> updated = parseAllowedFolders(distro.getAllowedSdcardFolders());
+                    if (!updated.contains(norm)) {
+                        updated.add(norm);
+                        saveAllowedFolders(distro, updated);
+                        onUpdated.run();
+                        Toast.makeText(ctx, "Folder /sdcard/" + norm + " diizinkan untuk dihapus.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(ctx, "Folder /sdcard/" + norm + " sudah ada di daftar.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
+    private LinearLayout buildHighAlertBanner(Context ctx, String stepBadge, String title, String subtitle) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout banner = new LinearLayout(ctx);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setGravity(Gravity.CENTER_HORIZONTAL);
+        banner.setPadding((int) (20 * density), (int) (20 * density), (int) (20 * density), (int) (16 * density));
+
+        GradientDrawable bannerBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#991B1B"), Color.parseColor("#DC2626")}
+        );
+        banner.setBackground(bannerBg);
+
+        // Glowing circular badge with large Red Warning Triangle + Exclamation Mark
+        LinearLayout iconCircle = new LinearLayout(ctx);
+        iconCircle.setGravity(Gravity.CENTER);
+        int circleSize = (int) (68 * density);
+        iconCircle.setLayoutParams(new LinearLayout.LayoutParams(circleSize, circleSize));
+        GradientDrawable circleBg = new GradientDrawable();
+        circleBg.setShape(GradientDrawable.OVAL);
+        circleBg.setColor(Color.parseColor("#FEF2F2"));
+        circleBg.setStroke((int) (3 * density), Color.parseColor("#FCA5A5"));
+        iconCircle.setBackground(circleBg);
 
         ImageView iv = new ImageView(ctx);
         iv.setImageResource(R.drawable.ic_warning_red);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (36 * density), (int) (36 * density));
-        lp.setMarginEnd((int) (12 * density));
-        iv.setLayoutParams(lp);
-        header.addView(iv);
+        int iconSize = (int) (46 * density);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+        iconCircle.addView(iv);
+        banner.addView(iconCircle);
+
+        // Step pill
+        TextView tvStep = new TextView(ctx);
+        tvStep.setText(stepBadge);
+        tvStep.setTextColor(Color.parseColor("#FEF2F2"));
+        tvStep.setTextSize(11f);
+        tvStep.setTypeface(null, Typeface.BOLD);
+        tvStep.setPadding((int) (12 * density), (int) (4 * density), (int) (12 * density), (int) (4 * density));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(Color.parseColor("#7F1D1D"));
+        pillBg.setCornerRadius(20 * density);
+        pillBg.setStroke((int) (1 * density), Color.parseColor("#FCA5A5"));
+        tvStep.setBackground(pillBg);
+        LinearLayout.LayoutParams stepLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stepLp.topMargin = (int) (10 * density);
+        tvStep.setLayoutParams(stepLp);
+        banner.addView(tvStep);
+
+        // Bold uppercase title
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = (int) (8 * density);
+        tvTitle.setLayoutParams(titleLp);
+        banner.addView(tvTitle);
+
+        // Subtitle
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(Color.parseColor("#FEE2E2"));
+        tvSub.setTextSize(12f);
+        tvSub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = (int) (4 * density);
+        tvSub.setLayoutParams(subLp);
+        banner.addView(tvSub);
+
+        return banner;
+    }
+
+    private LinearLayout buildDangerBodyBox(Context ctx, String bodyText) {
+        float density = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout wrapper = new LinearLayout(ctx);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setPadding((int) (18 * density), (int) (14 * density), (int) (18 * density), (int) (8 * density));
+
+        LinearLayout callout = new LinearLayout(ctx);
+        callout.setOrientation(LinearLayout.VERTICAL);
+        callout.setPadding((int) (14 * density), (int) (12 * density), (int) (14 * density), (int) (12 * density));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#18DC2626"));
+        bg.setCornerRadius(10 * density);
+        bg.setStroke((int) (1.5f * density), Color.parseColor("#EF4444"));
+        callout.setBackground(bg);
 
         TextView tv = new TextView(ctx);
-        tv.setText(title);
-        tv.setTextColor(Color.parseColor("#DC2626"));
-        tv.setTextSize(17f);
-        tv.setTypeface(null, Typeface.BOLD);
-        header.addView(tv);
-        return header;
+        tv.setText(bodyText);
+        tv.setTextSize(13.5f);
+        tv.setLineSpacing(0f, 1.25f);
+        callout.addView(tv);
+        wrapper.addView(callout);
+        return wrapper;
+    }
+
+    private void attachFiveSecondCountdown(androidx.appcompat.app.AlertDialog dialog,
+                                           String readyButtonText,
+                                           CheckBox optionalConfirmCheckBox) {
+        final boolean[] countdownDone = {false};
+        final CountDownTimer[] timerHolder = {null};
+
+        Runnable syncButtonState = () -> {
+            android.widget.Button posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (posBtn == null) return;
+            boolean checkOk = (optionalConfirmCheckBox == null) || optionalConfirmCheckBox.isChecked();
+            boolean canProceed = countdownDone[0] && checkOk;
+            posBtn.setEnabled(canProceed);
+            posBtn.setTextColor(canProceed ? Color.parseColor("#DC2626") : Color.parseColor("#94A3B8"));
+            if (countdownDone[0]) {
+                posBtn.setText(readyButtonText);
+            }
+        };
+
+        dialog.setOnShowListener(d -> {
+            android.widget.Button posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (posBtn == null) return;
+            posBtn.setEnabled(false);
+            posBtn.setTextColor(Color.parseColor("#94A3B8"));
+            posBtn.setText("Tunggu 5 detik…");
+
+            if (optionalConfirmCheckBox != null) {
+                optionalConfirmCheckBox.setOnCheckedChangeListener((b, isChecked) -> syncButtonState.run());
+            }
+
+            timerHolder[0] = new CountDownTimer(5000, 1000) {
+                @Override
+                public void onTick(long millisUntilFinished) {
+                    long sec = (millisUntilFinished + 999) / 1000;
+                    posBtn.setText("Tunggu " + sec + " detik…");
+                }
+
+                @Override
+                public void onFinish() {
+                    countdownDone[0] = true;
+                    syncButtonState.run();
+                }
+            }.start();
+        });
+
+        dialog.setOnDismissListener(d -> {
+            if (timerHolder[0] != null) {
+                timerHolder[0].cancel();
+                timerHolder[0] = null;
+            }
+        });
     }
 
     private void showBypassWarningStep1(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
         Context ctx = requireContext();
-        new MaterialAlertDialogBuilder(ctx)
-                .setCustomTitle(buildRedWarningHeader(ctx, "PERINGATAN BAHAYA (1/3)"))
-                .setMessage("Anda akan MENONAKTIFKAN perlindungan penghapusan penyimpanan Android (/sdcard) untuk distro \"" + distro.getName() + "\".\n\n" +
-                        "BAHAYA:\n" +
-                        "• Perintah rm, rmdir, unlink, find -delete, rsync --delete, dan skrip Python di dalam Linux akan DIIZINKAN menghapus folder /sdcard dan seluruh isinya.\n" +
-                        "• Kesalahan ketik kecil seperti 'rm -rf ~/*' atau 'rm -rf /sdcard' akan langsung menghapus data HP Anda.\n\n" +
-                        "Apakah Anda benar-benar yakin ingin melanjutkan?")
-                .setNegativeButton("Batal (Aman)", null)
-                .setPositiveButton("Lanjutkan (1/3)", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
-                .show();
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(buildHighAlertBanner(
+                ctx,
+                "TAHAP 1 DARI 3 • PERINGATAN KRITIS",
+                "BAHAYA PENGHAPUSAN STORAGE!",
+                "Distro: " + distro.getName()
+        ));
+        content.addView(buildDangerBodyBox(ctx,
+                "Anda akan MEMATIKAN SEMUA PERLINDUNGAN penghapusan penyimpanan Android (/sdcard)!\n\n" +
+                "• Perintah rm, rmdir, unlink, find -delete, rsync --delete, dan skrip Python di Linux akan BEBAS menghapus /sdcard dan semua isinya.\n" +
+                "• Satu kesalahan ketik seperti 'rm -rf ~/*' atau 'rm -rf /sdcard' dapat langsung menghapus seluruh isi memori internal HP Anda.\n" +
+                "• Jika Anda hanya butuh menghapus folder tertentu, gunakan fitur 'Folder /sdcard Diizinkan Hapus (Whitelist)' yang jauh lebih aman!"
+        ));
+
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
+                .setView(content)
+                .setCancelable(true)
+                .setNegativeButton("Batal (Tetap Aman)", null)
+                .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
+                .create();
+
+        attachFiveSecondCountdown(dialog, "Lanjutkan (1/3)", null);
+        dialog.show();
     }
 
     private void showBypassWarningStep2(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
         Context ctx = requireContext();
-        new MaterialAlertDialogBuilder(ctx)
-                .setCustomTitle(buildRedWarningHeader(ctx, "RISIKO DATA HILANG PERMANEN (2/3)"))
-                .setMessage("PERHATIAN SERIUS!\n\n" +
-                        "Penyimpanan internal Android (/sdcard) TIDAK memiliki Recycle Bin / Trash!\n\n" +
-                        "Jika perintah hapus berjalan pada /sdcard, semua data berikut akan HILANG SELAMANYA dan TIDAK DAPAT DIKEMBALIKAN:\n" +
-                        "• Semua Foto & Video galeri (DCIM, Pictures, Movies)\n" +
-                        "• Semua Dokumen, PDF, dan file Download\n" +
-                        "• Data WhatsApp, Telegram, musik, dan backup aplikasi\n\n" +
-                        "Sangat disarankan untuk TETAP MENYALAKAN perlindungan ini. Tetap lanjutkan?")
-                .setNegativeButton("Batalkan & Jaga Keamanan", null)
-                .setPositiveButton("Saya Mengerti, Lanjut (2/3)", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
-                .show();
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(buildHighAlertBanner(
+                ctx,
+                "TAHAP 2 DARI 3 • RISIKO KEHILANGAN PERMANEN",
+                "DATA TIDAK BISA DIKEMBALIKAN!",
+                "Tidak ada Recycle Bin / Trash di Android"
+        ));
+        content.addView(buildDangerBodyBox(ctx,
+                "PERHATIAN SERIUS — BACA DENGAN TELITI!\n\n" +
+                "Jika perintah penghapusan mengenai /sdcard, seluruh data berikut akan MUSNAH PERMANEN dalam hitungan detik:\n\n" +
+                "• Seluruh Foto & Video Galeri (DCIM, Pictures, Movies)\n" +
+                "• Semua Dokumen penting, PDF, tugas, dan folder Download\n" +
+                "• Chat, media WhatsApp / Telegram, musik, dan backup aplikasi\n\n" +
+                "Nuxora TIDAK dapat memulihkan file yang sudah terhapus!"
+        ));
+
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
+                .setView(content)
+                .setCancelable(true)
+                .setNegativeButton("Batalkan & Jaga Data", null)
+                .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
+                .create();
+
+        attachFiveSecondCountdown(dialog, "Saya Mengerti, Lanjut (2/3)", null);
+        dialog.show();
     }
 
     private void showBypassWarningStep3(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
         Context ctx = requireContext();
         float density = ctx.getResources().getDisplayMetrics().density;
-        int pad = (int) (20 * density);
 
-        LinearLayout container = new LinearLayout(ctx);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, (int) (8 * density), pad, (int) (8 * density));
-
-        TextView tvMsg = new TextView(ctx);
-        tvMsg.setText("KONFIRMASI TERAKHIR!\n\n" +
-                "Dengan mengaktifkan Bypass Izin Hapus /sdcard pada \"" + distro.getName() + "\", Nuxora TIDAK LAGI memblokir penghapusan /sdcard atau direktori root.\n\n" +
-                "Centang kotak di bawah ini jika Anda siap menanggung risiko penuh:");
-        tvMsg.setTextSize(14f);
-        container.addView(tvMsg);
+        LinearLayout content = new LinearLayout(ctx);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(buildHighAlertBanner(
+                ctx,
+                "TAHAP 3 DARI 3 • KONFIRMASI TERAKHIR",
+                "AKTIVASI MODE BERBAHAYA!",
+                "Tanggung jawab penuh berada di tangan Anda"
+        ));
+        LinearLayout body = buildDangerBodyBox(ctx,
+                "Dengan mengaktifkan Bypass Total Izin Hapus /sdcard pada \"" + distro.getName() + "\", Nuxora TIDAK LAGI memblokir perintah hapus terhadap /sdcard maupun subfoldernya.\n\n" +
+                "Tunggu hitungan mundur 5 detik selesai DAN centang pernyataan di bawah ini untuk mengaktifkan:"
+        );
 
         CheckBox cbConfirm = new CheckBox(ctx);
-        cbConfirm.setText("Saya sadar penuh bahwa seluruh data /sdcard Android dapat terhapus permanen dan saya bertanggung jawab penuh.");
+        cbConfirm.setText("SAYA SADAR PENUH bahwa seluruh data /sdcard HP saya bisa hilang permanen dan saya bertanggung jawab penuh atas risiko tersebut.");
         cbConfirm.setTextColor(Color.parseColor("#DC2626"));
+        cbConfirm.setTypeface(null, Typeface.BOLD);
+        cbConfirm.setTextSize(12.5f);
         cbConfirm.setPadding(0, (int) (12 * density), 0, 0);
-        container.addView(cbConfirm);
+        body.addView(cbConfirm);
+        content.addView(body);
 
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
-                .setCustomTitle(buildRedWarningHeader(ctx, "KONFIRMASI AKHIR (3/3)"))
-                .setView(container)
+                .setView(content)
+                .setCancelable(true)
                 .setNegativeButton("Batal (Aman)", null)
-                .setPositiveButton("AKTIFKAN BYPASS (BERBAHAYA)", (d, w) -> {
+                .setPositiveButton("Tunggu 5 detik…", (d, w) -> {
                     distro.setBypassSdcardProtection(true);
                     dbHelper.updateBypassSdcardProtection(distro.getId(), true);
                     ScriptGenerator.setSdcardDeleteBypass(new File(distro.getRootfsPath()), true);
@@ -438,19 +857,11 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                     switchBypass.setChecked(true);
                     programmaticChange[0] = false;
                     adapter.notifyDataSetChanged();
-                    Toast.makeText(ctx, "PERINGATAN: Bypass izin hapus /sdcard AKTIF untuk " + distro.getName() + "!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(ctx, "PERINGATAN: Bypass total hapus /sdcard AKTIF untuk " + distro.getName() + "!", Toast.LENGTH_LONG).show();
                 })
                 .create();
 
-        dialog.setOnShowListener(d -> {
-            android.widget.Button posBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            posBtn.setEnabled(false);
-            posBtn.setTextColor(Color.parseColor("#94A3B8"));
-            cbConfirm.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                posBtn.setEnabled(isChecked);
-                posBtn.setTextColor(isChecked ? Color.parseColor("#DC2626") : Color.parseColor("#94A3B8"));
-            });
-        });
+        attachFiveSecondCountdown(dialog, "AKTIFKAN BYPASS (BERBAHAYA)", cbConfirm);
         dialog.show();
     }
 

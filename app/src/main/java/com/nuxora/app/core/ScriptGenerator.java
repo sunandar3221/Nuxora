@@ -274,6 +274,49 @@ public class ScriptGenerator {
         } catch (Exception ignored) {}
     }
 
+    public static void setAllowedSdcardFolders(File rootfsDir, String allowedFoldersNewlineSeparated) {
+        try {
+            File etcDir = new File(rootfsDir, "etc");
+            if (!etcDir.exists()) etcDir.mkdirs();
+            File allowFile = new File(etcDir, ".nuxora_allowed_sdcard_paths");
+            if (allowedFoldersNewlineSeparated == null || allowedFoldersNewlineSeparated.trim().isEmpty()) {
+                if (allowFile.exists()) {
+                    allowFile.delete();
+                }
+                return;
+            }
+            StringBuilder cleaned = new StringBuilder();
+            String[] lines = allowedFoldersNewlineSeparated.split("\\r?\\n");
+            for (String raw : lines) {
+                String norm = normalizeAllowedSdcardRelativePath(raw);
+                if (!norm.isEmpty()) {
+                    cleaned.append(norm).append("\n");
+                }
+            }
+            if (cleaned.length() == 0) {
+                if (allowFile.exists()) allowFile.delete();
+            } else {
+                writeFile(allowFile, cleaned.toString());
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static String normalizeAllowedSdcardRelativePath(String raw) {
+        if (raw == null) return "";
+        String p = raw.trim().replace("\\", "/");
+        if (p.startsWith("/storage/emulated/0/")) p = p.substring("/storage/emulated/0/".length());
+        else if (p.startsWith("/mnt/sdcard/")) p = p.substring("/mnt/sdcard/".length());
+        else if (p.startsWith("/sdcard/")) p = p.substring("/sdcard/".length());
+        else if (p.startsWith("sdcard/")) p = p.substring("sdcard/".length());
+        while (p.startsWith("/")) p = p.substring(1);
+        while (p.endsWith("/")) p = p.substring(0, p.length() - 1);
+        // Prevent empty or traversal tricks
+        if (p.isEmpty() || p.equals(".") || p.equals("..") || p.contains("/../") || p.startsWith("../") || p.endsWith("/..")) {
+            return "";
+        }
+        return p;
+    }
+
     private static void setupBinaryWrapper(File rootfsDir, String binaryName, String wrapperContent) {
         try {
             File usrLocalBin = new File(rootfsDir, "usr/local/bin");
@@ -358,17 +401,65 @@ public class ScriptGenerator {
                 "    esac\n" +
                 "    return 1\n" +
                 "}\n" +
+                "is_allowed_sdcard_subpath() {\n" +
+                "    _rel=\"$1\"\n" +
+                "    [ -n \"$_rel\" ] || return 1\n" +
+                "    case \"$_rel\" in\n" +
+                "        ..|../*|*/..|*/../*) return 1 ;;\n" +
+                "    esac\n" +
+                "    [ -f \"/etc/.nuxora_allowed_sdcard_paths\" ] || return 1\n" +
+                "    while IFS= read -r _allow || [ -n \"$_allow\" ]; do\n" +
+                "        [ -z \"$_allow\" ] && continue\n" +
+                "        while [ \"${_allow%/}\" != \"$_allow\" ]; do _allow=\"${_allow%/}\"; done\n" +
+                "        while [ \"${_allow#/}\" != \"$_allow\" ]; do _allow=\"${_allow#/}\"; done\n" +
+                "        [ -z \"$_allow\" ] && continue\n" +
+                "        case \"$_rel\" in\n" +
+                "            \"$_allow\"|\"$_allow\"/*)\n" +
+                "                return 0\n" +
+                "                ;;\n" +
+                "        esac\n" +
+                "    done < \"/etc/.nuxora_allowed_sdcard_paths\"\n" +
+                "    return 1\n" +
+                "}\n" +
                 "is_protected_target() {\n" +
-                "    target=\"$1\"\n" +
-                "    while [ \"${target%/}\" != \"$target\" ]; do\n" +
-                "        target=\"${target%/}\"\n" +
+                "    _raw=\"$1\"\n" +
+                "    [ -z \"$_raw\" ] && return 1\n" +
+                "    case \"$_raw\" in\n" +
+                "        '/*') return 0 ;;\n" +
+                "    esac\n" +
+                "    _t=\"$_raw\"\n" +
+                "    while [ \"${_t%/}\" != \"$_t\" ]; do\n" +
+                "        _t=\"${_t%/}\"\n" +
                 "    done\n" +
-                "    [ -z \"$target\" ] && target=\"/\"\n" +
-                "    case \"$target\" in\n" +
-                "        /|'/*'|sdcard|./sdcard|*/sdcard|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
+                "    [ -z \"$_t\" ] && _t=\"/\"\n" +
+                "    case \"$_t\" in\n" +
+                "        /*) _abs=\"$_t\" ;;\n" +
+                "        .) _abs=\"$(pwd 2>/dev/null)\" ;;\n" +
+                "        ./*) _abs=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
+                "        *) _abs=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
+                "    esac\n" +
+                "    while [ \"${_abs#//}\" != \"$_abs\" ]; do _abs=\"/${_abs#//}\"; done\n" +
+                "    while [ \"${_abs%/}\" != \"$_abs\" ]; do _abs=\"${_abs%/}\"; done\n" +
+                "    [ -z \"$_abs\" ] && _abs=\"/\"\n" +
+                "    case \"$_abs\" in\n" +
+                "        /|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
                 "            return 0\n" +
                 "            ;;\n" +
                 "    esac\n" +
+                "    _sd_rel=\"\"\n" +
+                "    case \"$_abs\" in\n" +
+                "        /sdcard/*) _sd_rel=\"${_abs#/sdcard/}\" ;;\n" +
+                "        /mnt/sdcard/*) _sd_rel=\"${_abs#/mnt/sdcard/}\" ;;\n" +
+                "        /storage/emulated/0/*) _sd_rel=\"${_abs#/storage/emulated/0/}\" ;;\n" +
+                "        /root/sdcard/*) _sd_rel=\"${_abs#/root/sdcard/}\" ;;\n" +
+                "        /home/*/sdcard/*) _sd_rel=\"${_abs#/home/*/sdcard/}\" ;;\n" +
+                "    esac\n" +
+                "    if [ -n \"$_sd_rel\" ]; then\n" +
+                "        if is_allowed_sdcard_subpath \"$_sd_rel\"; then\n" +
+                "            return 1\n" +
+                "        fi\n" +
+                "        return 0\n" +
+                "    fi\n" +
                 "    return 1\n" +
                 "}\n";
     }
@@ -531,16 +622,25 @@ public class ScriptGenerator {
                 "if [ \"$has_delete\" -eq 1 ]; then\n" +
                 "    cur_pwd=\"$(pwd 2>/dev/null)\"\n" +
                 "    case \"$cur_pwd\" in\n" +
-                "        /|/root|/home/*|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0)\n" +
+                "        /|/root|/home/*)\n" +
                 "            echo \"[Nuxora Security] Perintah find dengan -delete pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
                 "            exit 1\n" +
                 "            ;;\n" +
                 "    esac\n" +
+                "    if is_protected_target \"$cur_pwd\"; then\n" +
+                "        echo \"[Nuxora Security] Perintah find dengan -delete pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "        exit 1\n" +
+                "    fi\n" +
                 "    for arg in \"$@\"; do\n" +
-                "        if is_protected_target \"$arg\"; then\n" +
-                "            echo \"[Nuxora Security] Perintah find dengan -delete pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "            exit 1\n" +
-                "        fi\n" +
+                "        case \"$arg\" in\n" +
+                "            -*) ;;\n" +
+                "            *)\n" +
+                "                if is_protected_target \"$arg\"; then\n" +
+                "                    echo \"[Nuxora Security] Perintah find dengan -delete pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                    exit 1\n" +
+                "                fi\n" +
+                "                ;;\n" +
+                "        esac\n" +
                 "    done\n" +
                 "fi\n" +
                 "\n" +
@@ -612,6 +712,24 @@ public class ScriptGenerator {
             String pythonHook = "import os\n" +
                     "import sys\n" +
                     "\n" +
+                    "def _is_allowed_sdcard_subpath(rel):\n" +
+                    "    if not rel:\n" +
+                    "        return False\n" +
+                    "    allow_file = '/etc/.nuxora_allowed_sdcard_paths'\n" +
+                    "    if not os.path.exists(allow_file):\n" +
+                    "        return False\n" +
+                    "    try:\n" +
+                    "        with open(allow_file, 'r', encoding='utf-8') as f:\n" +
+                    "            for line in f:\n" +
+                    "                allow = line.strip().strip('/')\n" +
+                    "                if not allow:\n" +
+                    "                    continue\n" +
+                    "                if rel == allow or rel.startswith(allow + '/'):\n" +
+                    "                    return True\n" +
+                    "    except Exception:\n" +
+                    "        return False\n" +
+                    "    return False\n" +
+                    "\n" +
                     "def _is_protected(path):\n" +
                     "    if os.path.exists('/etc/.nuxora_bypass_sdcard_delete'):\n" +
                     "        return False\n" +
@@ -651,14 +769,17 @@ public class ScriptGenerator {
                     "        parts = abs_norm.split('/')\n" +
                     "        if len(parts) == 4 and parts[3] == 'sdcard':\n" +
                     "            return True\n" +
-                    "    base = os.path.basename(norm)\n" +
-                    "    if base in ('sdcard', 'mnt/sdcard'):\n" +
-                    "        try:\n" +
-                    "            cwd = os.getcwd()\n" +
-                    "            if cwd in ('/', '/root') or cwd.startswith('/home/'):\n" +
-                    "                return True\n" +
-                    "        except Exception:\n" +
-                    "            return True\n" +
+                    "    sd_rel = None\n" +
+                    "    for pfx in ('/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/root/sdcard/'):\n" +
+                    "        if abs_norm.startswith(pfx):\n" +
+                    "            sd_rel = abs_norm[len(pfx):]\n" +
+                    "            break\n" +
+                    "    if sd_rel is None and abs_norm.startswith('/home/'):\n" +
+                    "        parts = abs_norm.split('/', 4)\n" +
+                    "        if len(parts) == 5 and parts[3] == 'sdcard':\n" +
+                    "            sd_rel = parts[4]\n" +
+                    "    if sd_rel is not None:\n" +
+                    "        return not _is_allowed_sdcard_subpath(sd_rel)\n" +
                     "    return False\n" +
                     "\n" +
                     "_orig_unlink = os.unlink\n" +
@@ -977,6 +1098,7 @@ public class ScriptGenerator {
         setupProtectedRm(rootfsDir);
         setupSudoWrapper(rootfsDir);
         setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection());
+        setAllowedSdcardFolders(rootfsDir, distro.getAllowedSdcardFolders());
         File internalBinDir = prootManager.getBinDir();
         File script = new File(internalBinDir, "start_" + distro.getId() + ".sh");
 
@@ -1245,6 +1367,7 @@ public class ScriptGenerator {
         setupProtectedRm(rootfsDir);
         setupSudoWrapper(rootfsDir);
         setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection());
+        setAllowedSdcardFolders(rootfsDir, distro.getAllowedSdcardFolders());
         File script = new File(internalBinDir, "start_root_" + distro.getId() + ".sh");
 
         StringBuilder sb = new StringBuilder();
