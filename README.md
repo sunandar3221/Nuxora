@@ -9,7 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Architecture](https://img.shields.io/badge/Architecture-ARM64%20%7C%20ARMv7%20%7C%20x86__64-orange.svg)](https://github.com/sunandar3221/Nuxora)
 
-[**Download Signed APK (v1.5.3)**](https://github.com/sunandar3221/Nuxora/releases/download/v1.5.3/Nuxora-v1.5.3-signed.apk) • [**Semua Rilis**](https://github.com/sunandar3221/Nuxora/releases)
+[**Download Signed APK (v1.6.1)**](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-signed.apk) • [**Changelog**](CHANGELOG.md) • [**Semua Rilis**](https://github.com/sunandar3221/Nuxora/releases)
 
 ---
 
@@ -36,9 +36,12 @@ Nuxora dirilis secara terbuka di bawah lisensi **GNU General Public License v3 (
   - Tombol pembersih layar (*Clear Terminal*) lengkap dengan pembersihan buffer transcript.
   - Pengaturan ukuran font langsung (Pinch-to-zoom atau melalui drawer).
   - Navigasi kembali ke beranda aplikasi tanpa menghentikan proses Linux di latar belakang.
-- 📁 **Akses Penyimpanan Luas & Integrasi Shizuku**:
-  - Mount otomatis direktori `/sdcard` dengan proteksi izin penyimpanan.
+- 📁 **Akses Penyimpanan Luas, Proteksi `/sdcard` & Integrasi Shizuku**:
+  - Mount otomatis direktori `/sdcard` dengan proteksi penuh terhadap penghapusan `/sdcard` beserta seluruh subfoldernya (`rm`, `rmdir`, `unlink`, `find -delete`, `rsync --delete`, dan Python).
+  - **Whitelist Folder `/sdcard`** per distro di Pengaturan Distro untuk memilih folder tertentu yang boleh dihapus.
+  - **Bypass Izin Hapus `/sdcard`** dengan peringatan 3 tahap (cooldown 15 detik/tahap) dan **Auto-Expire 3 hari** jika tidak ada aktivitas hapus `/sdcard`.
   - Integrasi Shizuku untuk melewati batasan Scoped Storage pada Android 11+.
+- 👋 **Onboarding Pertama Kali (3 Tab)**: Halaman perkenalan penuh, Syarat & Ketentuan (ToS), serta informasi Lisensi GPLv3 & Pengembang saat pertama kali membuka aplikasi.
 - 🔔 **Background Service & Notifikasi**: Sesi terminal dan proses instalasi tetap berjalan di latar belakang tanpa terbunuh oleh sistem Android.
 - 🛠️ **Dukungan Distro Lengkap**: Ubuntu, Debian, Kali Linux, Parrot OS, Alpine Linux, Arch Linux, Fedora, openSUSE, Void Linux, dan CentOS Stream.
 
@@ -46,12 +49,13 @@ Nuxora dirilis secara terbuka di bawah lisensi **GNU General Public License v3 (
 
 ## 📥 Unduh & Instalasi
 
-Unduh rilis APK terbaru melalui GitHub Releases:
+Unduh rilis APK terbaru (**v1.6.1**) melalui GitHub Releases (lihat rincian perubahan di [CHANGELOG.md](CHANGELOG.md)):
 
 | Berkas | Versi | Status | Lisensi | Tautan Unduh |
 | :--- | :--- | :--- | :--- | :--- |
-| **Nuxora-v1.5.3-signed.apk** | `1.5.3` | Signed (Siap Pasang) | GPLv3 | [Download Signed APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.5.3/Nuxora-v1.5.3-signed.apk) |
-| **Nuxora-v1.5.3-unsigned.apk** | `1.5.3` | Unsigned | GPLv3 | [Download Unsigned APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.5.3/Nuxora-v1.5.3-unsigned.apk) |
+| **Nuxora-v1.6.1-signed.apk** | `1.6.1` | Signed (Rekomendasi, Siap Pasang) | GPLv3 | [Download Signed APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-signed.apk) |
+| **Nuxora-v1.6.1-debug.apk** | `1.6.1` | Debug | GPLv3 | [Download Debug APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-debug.apk) |
+| **Nuxora-v1.6.1-unsigned.apk** | `1.6.1` | Unsigned | GPLv3 | [Download Unsigned APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-unsigned.apk) |
 
 ### Cara Pasang:
 1. Unduh file `.apk` di atas.
