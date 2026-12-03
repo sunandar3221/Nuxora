@@ -363,7 +363,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         allowBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         allowBtnRow.setPadding(0, (int) (6 * density), 0, 0);
 
-        MaterialButton btnBrowseSdcard = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonTonalStyle);
+        MaterialButton btnBrowseSdcard = new MaterialButton(ctx);
         btnBrowseSdcard.setText("Pilih Folder");
         btnBrowseSdcard.setTextSize(12f);
         LinearLayout.LayoutParams btnP1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
