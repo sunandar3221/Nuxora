@@ -227,9 +227,11 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         int padSm = (int) (12 * density);
 
         ScrollView scrollView = new ScrollView(ctx);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(true);
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, padSm, pad, padSm);
+        root.setPadding(pad, padSm, pad, pad);
         scrollView.addView(root);
 
         // Info subtitle
@@ -703,10 +705,22 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         TextView tv = new TextView(ctx);
         tv.setText(bodyText);
         tv.setTextSize(13.5f);
-        tv.setLineSpacing(0f, 1.25f);
+        tv.setLineSpacing(0f, 1.28f);
+        tv.setSingleLine(false);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         callout.addView(tv);
         wrapper.addView(callout);
         return wrapper;
+    }
+
+    private ScrollView wrapInScrollableWarningView(Context ctx, View content) {
+        ScrollView sv = new ScrollView(ctx);
+        sv.setFillViewport(true);
+        sv.setVerticalScrollBarEnabled(true);
+        sv.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
     }
 
     private void attachFiveSecondCountdown(androidx.appcompat.app.AlertDialog dialog,
@@ -774,12 +788,12 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         content.addView(buildDangerBodyBox(ctx,
                 "Anda akan MEMATIKAN SEMUA PERLINDUNGAN penghapusan penyimpanan Android (/sdcard)!\n\n" +
                 "• Perintah rm, rmdir, unlink, find -delete, rsync --delete, dan skrip Python di Linux akan BEBAS menghapus /sdcard dan semua isinya.\n" +
-                "• Satu kesalahan ketik seperti 'rm -rf ~/*' atau 'rm -rf /sdcard' dapat langsung menghapus seluruh isi memori internal HP Anda.\n" +
-                "• Jika Anda hanya butuh menghapus folder tertentu, gunakan fitur 'Folder /sdcard Diizinkan Hapus (Whitelist)' yang jauh lebih aman!"
+                "• Satu kesalahan ketik kecil seperti 'rm -rf ~/*' atau 'rm -rf /sdcard' dan selamat—HP Anda mendadak punya ruang kosong 100% tanpa perlu beli memori baru.\n" +
+                "• Jika Anda cuma ingin menghapus folder tertentu, pakai saja fitur 'Folder /sdcard Diizinkan Hapus (Whitelist)' biar hidup tetap tenang."
         ));
 
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
-                .setView(content)
+                .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batal (Tetap Aman)", null)
                 .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
@@ -800,16 +814,16 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 "Tidak ada Recycle Bin / Trash di Android"
         ));
         content.addView(buildDangerBodyBox(ctx,
-                "PERHATIAN SERIUS — BACA DENGAN TELITI!\n\n" +
-                "Jika perintah penghapusan mengenai /sdcard, seluruh data berikut akan MUSNAH PERMANEN dalam hitungan detik:\n\n" +
-                "• Seluruh Foto & Video Galeri (DCIM, Pictures, Movies)\n" +
-                "• Semua Dokumen penting, PDF, tugas, dan folder Download\n" +
-                "• Chat, media WhatsApp / Telegram, musik, dan backup aplikasi\n\n" +
-                "Nuxora TIDAK dapat memulihkan file yang sudah terhapus!"
+                "PERHATIAN SERIUS — BACA BAIK-BAIK!\n\n" +
+                "Jika perintah hapus menyentuh /sdcard, semua ini akan langsung pulang ke rahmatullah secara digital dalam hitungan detik:\n\n" +
+                "• Seluruh Foto & Video Galeri (DCIM, Pictures, Movies) — termasuk kenangan yang belum sempat di-backup.\n" +
+                "• Semua Dokumen penting, PDF, tugas kuliah/kerja, dan folder Download.\n" +
+                "• Chat, media WhatsApp / Telegram, stiker legendaris, musik, dan backup aplikasi.\n\n" +
+                "Tidak ada tombol Ctrl+Z di dunia nyata. Sekali terhapus, Nuxora cuma bisa ikut berduka cita."
         ));
 
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
-                .setView(content)
+                .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batalkan & Jaga Data", null)
                 .setPositiveButton("Tunggu 5 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
@@ -832,21 +846,23 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 "Tanggung jawab penuh berada di tangan Anda"
         ));
         LinearLayout body = buildDangerBodyBox(ctx,
-                "Dengan mengaktifkan Bypass Total Izin Hapus /sdcard pada \"" + distro.getName() + "\", Nuxora TIDAK LAGI memblokir perintah hapus terhadap /sdcard maupun subfoldernya.\n\n" +
-                "Tunggu hitungan mundur 5 detik selesai DAN centang pernyataan di bawah ini untuk mengaktifkan:"
+                "Dengan mengaktifkan Bypass Total Izin Hapus /sdcard pada \"" + distro.getName() + "\", Nuxora melepas rem pengaman sepenuhnya.\n\n" +
+                "Kalau nanti seluruh file HP lenyap seketika, jangan nangis di pojokan sambil menyalahkan Nuxora—Anda sendiri yang rela menunggu 15 detik penuh demi mematikan rem ini.\n\n" +
+                "Tunggu hitungan mundur 5 detik selesai DAN centang pernyataan di bawah ini:"
         );
 
         CheckBox cbConfirm = new CheckBox(ctx);
-        cbConfirm.setText("SAYA SADAR PENUH bahwa seluruh data /sdcard HP saya bisa hilang permanen dan saya bertanggung jawab penuh atas risiko tersebut.");
+        cbConfirm.setText("SAYA SADAR PENUH bahwa seluruh data /sdcard HP saya bisa musnah permanen dan saya bertanggung jawab penuh (tidak menyalahkan Nuxora).");
         cbConfirm.setTextColor(Color.parseColor("#DC2626"));
         cbConfirm.setTypeface(null, Typeface.BOLD);
         cbConfirm.setTextSize(12.5f);
-        cbConfirm.setPadding(0, (int) (12 * density), 0, 0);
+        cbConfirm.setSingleLine(false);
+        cbConfirm.setPadding(0, (int) (12 * density), 0, (int) (6 * density));
         body.addView(cbConfirm);
         content.addView(body);
 
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
-                .setView(content)
+                .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batal (Aman)", null)
                 .setPositiveButton("Tunggu 5 detik…", (d, w) -> {

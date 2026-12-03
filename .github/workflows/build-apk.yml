@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -89,13 +91,64 @@ jobs:
           name: Nuxora-APKs-v${{ env.VERSION_NAME }}
           path: release-apks/*.apk
 
+      - name: Generate Release Notes
+        run: |
+          python3 - <<'EOF'
+          import os, re, subprocess
+
+          version = os.environ.get("VERSION_NAME", "")
+          tag = os.environ.get("RELEASE_TAG", f"v{version}")
+          section = ""
+
+          if os.path.exists("CHANGELOG.md"):
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              m = re.search(rf"^##\s+v?{re.escape(version)}\b.*?(?=^##\s+|\Z)", text, flags=re.M | re.S)
+              if m:
+                  section = m.group(0).strip()
+
+          commits = ""
+          try:
+              prev_tag = subprocess.check_output(
+                  ["git", "describe", "--tags", "--abbrev=0", "HEAD^"],
+                  stderr=subprocess.DEVNULL, text=True
+              ).strip()
+              log_range = f"{prev_tag}..HEAD"
+          except Exception:
+              log_range = "-n 10"
+
+          try:
+              cmd = ["git", "log"] + (log_range.split() if log_range.startswith("-") else [log_range]) + ["--pretty=format:- %s (`%h`)"]
+              commits = subprocess.check_output(cmd, text=True).strip()
+          except Exception:
+              commits = ""
+
+          parts = []
+          if section:
+              parts.append(section)
+          else:
+              parts.append(f"## Nuxora {tag}")
+
+          if commits:
+              parts.append("### Daftar Commit\n" + commits)
+
+          parts.append(
+              "### Unduhan APK\n"
+              f"- **Signed Release APK (Rekomendasi)**: `Nuxora-v{version}-signed.apk`\n"
+              f"- **Debug APK**: `Nuxora-v{version}-debug.apk`\n"
+              f"- **Unsigned Release APK**: `Nuxora-v{version}-unsigned.apk`"
+          )
+
+          with open("release-notes.md", "w", encoding="utf-8") as f:
+              f.write("\n\n".join(parts) + "\n")
+          EOF
+
       - name: Publish GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: Nuxora ${{ env.RELEASE_TAG }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             release-apks/Nuxora-v${{ env.VERSION_NAME }}-signed.apk
             release-apks/Nuxora-v${{ env.VERSION_NAME }}-unsigned.apk

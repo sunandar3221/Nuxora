@@ -206,6 +206,14 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
         progressBar = findViewById(R.id.progressBar);
         tvLogs = findViewById(R.id.tvLogs);
         scrollLogs = findViewById(R.id.scrollLogs);
+        if (scrollLogs != null) {
+            scrollLogs.setOnTouchListener((v, event) -> {
+                if (v.getParent() != null) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return false;
+            });
+        }
         btnActionInstall = findViewById(R.id.btnActionInstall);
 
         etDistroName.setText(distro.getName());
