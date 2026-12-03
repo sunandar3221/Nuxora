@@ -810,6 +810,14 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
             }
             if (finishedIndex != -1) {
                 SessionTab finishedTab = activeSessions.get(finishedIndex);
+                int exitStatus = finishedSession.getExitStatus();
+                if (exitStatus != 0) {
+                    Toast.makeText(this, "Sesi #" + finishedTab.id + " berhenti dengan kode " + exitStatus + ". Lihat log di terminal.", Toast.LENGTH_LONG).show();
+                    if (terminalView != null) {
+                        terminalView.onScreenUpdated();
+                    }
+                    return;
+                }
                 Toast.makeText(this, "Sesi #" + finishedTab.id + " (" + finishedTab.distro.getName() + ") telah berakhir.", Toast.LENGTH_SHORT).show();
                 closeSession(finishedIndex);
             } else if (activeSessions.isEmpty()) {

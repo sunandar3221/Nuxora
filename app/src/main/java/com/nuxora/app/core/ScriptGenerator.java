@@ -715,18 +715,43 @@ public class ScriptGenerator {
         } catch (Exception ignored) {}
     }
 
+    private static void restoreBusyboxIfWrapped(File rootfsDir) {
+        try {
+            File localBusybox = new File(rootfsDir, "usr/local/bin/busybox");
+            if (localBusybox.exists()) {
+                localBusybox.delete();
+            }
+            File[] targets = new File[]{
+                new File(rootfsDir, "bin/busybox"),
+                new File(rootfsDir, "usr/bin/busybox")
+            };
+            for (File target : targets) {
+                File realFile = new File(target.getParentFile(), "busybox.real");
+                if (realFile.exists()) {
+                    if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                        target.delete();
+                    }
+                    realFile.renameTo(target);
+                    target.setExecutable(true, false);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
     /**
      * Installs comprehensive protection against accidental deletion of Android storage (/sdcard)
-     * across rm, rmdir, unlink, find, rsync, busybox, and python scripts.
+     * across rm, rmdir, unlink, find, rsync, and python scripts.
      */
     public static void setupStorageProtection(File rootfsDir) {
         try {
+            // Never wrap busybox itself: on Alpine and BusyBox distros, /bin/sh and /usr/bin/env
+            // are symlinks to /bin/busybox, so replacing busybox with a #!/bin/sh script breaks execution.
+            restoreBusyboxIfWrapped(rootfsDir);
             setupBinaryWrapper(rootfsDir, "rm", getRmWrapperContent());
             setupBinaryWrapper(rootfsDir, "rmdir", getRmdirWrapperContent());
             setupBinaryWrapper(rootfsDir, "unlink", getUnlinkWrapperContent());
             setupBinaryWrapper(rootfsDir, "find", getFindWrapperContent());
             setupBinaryWrapper(rootfsDir, "rsync", getRsyncWrapperContent());
-            setupBinaryWrapper(rootfsDir, "busybox", getBusyboxWrapperContent());
             setupPythonProtection(rootfsDir);
 
             // Ensure mount point directories exist
@@ -990,6 +1015,9 @@ public class ScriptGenerator {
             }
         }
 
+        File hostTmpDir = new File(internalBinDir.getParentFile(), "tmp");
+        if (!hostTmpDir.exists()) hostTmpDir.mkdirs();
+
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
         sb.append("export PATH=\"/system/bin:/system/xbin:$PATH\"\n");
@@ -999,15 +1027,17 @@ public class ScriptGenerator {
         sb.append("PROOT=\"").append(prootExe.getAbsolutePath()).append("\"\n");
         sb.append("LOADER=\"").append(loaderExe.getAbsolutePath()).append("\"\n");
         sb.append("ROOTFS=\"").append(rootfsDir.getAbsolutePath()).append("\"\n");
+        sb.append("HOST_TMP=\"").append(hostTmpDir.getAbsolutePath()).append("\"\n");
 
         sb.append("export LD_LIBRARY_PATH=\"").append(libPath).append(":$LD_LIBRARY_PATH\"\n");
         sb.append("export PROOT_LOADER=\"$LOADER\"\n");
-        sb.append("export PROOT_TMP_DIR=\"$ROOTFS/tmp\"\n");
+        sb.append("export PROOT_TMP_DIR=\"$HOST_TMP\"\n");
         sb.append("export PROOT_L2S_DIR=\"$ROOTFS/.l2s\"\n");
 
+        sb.append("mkdir -p \"$HOST_TMP\" \"$HOST_TMP/shm\" \"$HOST_TMP/.empty_selinux\"\n");
+        sb.append("chmod 777 \"$HOST_TMP\" \"$HOST_TMP/shm\" 2>/dev/null\n");
         sb.append("mkdir -p \"$ROOTFS/tmp\"\n");
         sb.append("mkdir -p \"$ROOTFS/.l2s\"\n");
-        sb.append("mkdir -p \"$ROOTFS/tmp/.empty_selinux\"\n");
         sb.append("mkdir -p \"$ROOTFS/sys/fs/selinux\" 2>/dev/null\n");
         sb.append("mkdir -p \"$ROOTFS/dev/pts\" \"$ROOTFS/dev/shm\" \"$ROOTFS/dev/fd\" 2>/dev/null\n");
         sb.append("chmod 1777 \"$ROOTFS/tmp\" 2>/dev/null\n");
@@ -1088,11 +1118,8 @@ public class ScriptGenerator {
         }
 
         sb.append("BIND_ARGS=\"\"\n");
-        sb.append("[ -d \"/sys/fs/selinux\" ] || BIND_ARGS=\"$BIND_ARGS -b $ROOTFS/tmp/.empty_selinux:/sys/fs/selinux\"\n");
+        sb.append("[ -d \"/sys/fs/selinux\" ] || BIND_ARGS=\"$BIND_ARGS -b $HOST_TMP/.empty_selinux:/sys/fs/selinux\"\n");
         sb.append("[ -e \"/proc/self/fd\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd:/dev/fd\"\n");
-        sb.append("[ -e \"/proc/self/fd/0\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/0:/dev/stdin\"\n");
-        sb.append("[ -e \"/proc/self/fd/1\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/1:/dev/stdout\"\n");
-        sb.append("[ -e \"/proc/self/fd/2\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/2:/dev/stderr\"\n");
 
         if (mountSdcard) {
             sb.append("STORAGE_BINDS=\"\"\n");
@@ -1107,36 +1134,76 @@ public class ScriptGenerator {
             sb.append("[ -d \"/sdcard\" ] && STORAGE_BINDS=\"$STORAGE_BINDS -b /sdcard\"\n");
         }
 
-        sb.append("exec \"$PROOT\" \\\n");
-        sb.append("  --kill-on-exit \\\n");
-        sb.append("  --link2symlink \\\n");
-        sb.append("  --sysvipc \\\n");
-        sb.append("  -L \\\n");
-        sb.append("  --kernel-release=6.1.0-Nuxora \\\n");
-        sb.append("  --fix-selinux-xattr \\\n");
-        sb.append("  $CHANGE_ID_ARG \\\n");
-        sb.append("  -r \"$ROOTFS\" \\\n");
-        sb.append("  -b /dev \\\n");
-        sb.append("  -b /proc \\\n");
-        sb.append("  -b /sys \\\n");
-        sb.append("  $BIND_ARGS \\\n");
-        if (mountSdcard) {
-            sb.append("  $STORAGE_BINDS \\\n");
-        }
-        sb.append("  -b /dev/urandom:/dev/random \\\n");
-        sb.append("  -b \"$ROOTFS/dev/shm:/dev/shm\" \\\n");
+        sb.append("ENV_BIN=\"\"\n");
+        sb.append("if [ -e \"$ROOTFS/usr/bin/env\" ] || [ -L \"$ROOTFS/usr/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/usr/bin/env\"\n");
+        sb.append("elif [ -e \"$ROOTFS/bin/env\" ] || [ -L \"$ROOTFS/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/bin/env\"\n");
+        sb.append("fi\n");
 
-        sb.append("  -w \"$LOGIN_HOME\" \\\n");
-        sb.append("  /usr/bin/env -i \\\n");
-        sb.append("  HOME=\"$LOGIN_HOME\" \\\n");
-        sb.append("  USER=\"$LOGIN_USER\" \\\n");
-        sb.append("  LOGNAME=\"$LOGIN_USER\" \\\n");
-        sb.append("  SHELL=\"$TARGET_SHELL\" \\\n");
-        sb.append("  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
-        sb.append("  PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
-        sb.append("  TERM=xterm-256color \\\n");
-        sb.append("  LANG=C.UTF-8 \\\n");
-        sb.append("  \"$TARGET_SHELL\" -l\n");
+        sb.append("EXTRA_PROOT_OPTS=\"--sysvipc -L --kernel-release=6.1.0-Nuxora --fix-selinux-xattr\"\n");
+        sb.append("if ! \"$PROOT\" --kill-on-exit --link2symlink $EXTRA_PROOT_OPTS $CHANGE_ID_ARG -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("    if \"$PROOT\" --kill-on-exit --link2symlink $CHANGE_ID_ARG -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("        EXTRA_PROOT_OPTS=\"\"\n");
+        sb.append("    else\n");
+        sb.append("        unset PROOT_NO_SECCOMP\n");
+        sb.append("        if \"$PROOT\" --kill-on-exit --link2symlink $EXTRA_PROOT_OPTS $CHANGE_ID_ARG -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("            :\n");
+        sb.append("        else\n");
+        sb.append("            EXTRA_PROOT_OPTS=\"\"\n");
+        sb.append("        fi\n");
+        sb.append("    fi\n");
+        sb.append("fi\n");
+
+        sb.append("if [ -n \"$ENV_BIN\" ]; then\n");
+        sb.append("    exec \"$PROOT\" \\\n");
+        sb.append("      --kill-on-exit \\\n");
+        sb.append("      --link2symlink \\\n");
+        sb.append("      $EXTRA_PROOT_OPTS \\\n");
+        sb.append("      $CHANGE_ID_ARG \\\n");
+        sb.append("      -r \"$ROOTFS\" \\\n");
+        sb.append("      -b /dev \\\n");
+        sb.append("      -b /proc \\\n");
+        sb.append("      -b /sys \\\n");
+        sb.append("      $BIND_ARGS \\\n");
+        if (mountSdcard) {
+            sb.append("      $STORAGE_BINDS \\\n");
+        }
+        sb.append("      -b /dev/urandom:/dev/random \\\n");
+        sb.append("      -b \"$HOST_TMP/shm:/dev/shm\" \\\n");
+        sb.append("      -w \"$LOGIN_HOME\" \\\n");
+        sb.append("      \"$ENV_BIN\" -i \\\n");
+        sb.append("      HOME=\"$LOGIN_HOME\" \\\n");
+        sb.append("      USER=\"$LOGIN_USER\" \\\n");
+        sb.append("      LOGNAME=\"$LOGIN_USER\" \\\n");
+        sb.append("      SHELL=\"$TARGET_SHELL\" \\\n");
+        sb.append("      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
+        sb.append("      PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
+        sb.append("      TERM=xterm-256color \\\n");
+        sb.append("      LANG=C.UTF-8 \\\n");
+        sb.append("      \"$TARGET_SHELL\" -l\n");
+        sb.append("else\n");
+        sb.append("    export HOME=\"$LOGIN_HOME\" USER=\"$LOGIN_USER\" LOGNAME=\"$LOGIN_USER\" SHELL=\"$TARGET_SHELL\"\n");
+        sb.append("    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
+        sb.append("    export PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8\n");
+        sb.append("    exec \"$PROOT\" \\\n");
+        sb.append("      --kill-on-exit \\\n");
+        sb.append("      --link2symlink \\\n");
+        sb.append("      $EXTRA_PROOT_OPTS \\\n");
+        sb.append("      $CHANGE_ID_ARG \\\n");
+        sb.append("      -r \"$ROOTFS\" \\\n");
+        sb.append("      -b /dev \\\n");
+        sb.append("      -b /proc \\\n");
+        sb.append("      -b /sys \\\n");
+        sb.append("      $BIND_ARGS \\\n");
+        if (mountSdcard) {
+            sb.append("      $STORAGE_BINDS \\\n");
+        }
+        sb.append("      -b /dev/urandom:/dev/random \\\n");
+        sb.append("      -b \"$HOST_TMP/shm:/dev/shm\" \\\n");
+        sb.append("      -w \"$LOGIN_HOME\" \\\n");
+        sb.append("      \"$TARGET_SHELL\" -l\n");
+        sb.append("fi\n");
 
         try (FileOutputStream fos = new FileOutputStream(script)) {
             fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -1300,6 +1367,9 @@ public class ScriptGenerator {
         File loaderExe = prootManager.getLoaderExecutable();
         String libPath = prootManager.getLibraryPath();
 
+        File hostTmpDir = new File(internalBinDir.getParentFile(), "tmp");
+        if (!hostTmpDir.exists()) hostTmpDir.mkdirs();
+
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
         sb.append("export PATH=\"/system/bin:/system/xbin:$PATH\"\n");
@@ -1309,15 +1379,17 @@ public class ScriptGenerator {
         sb.append("PROOT=\"").append(prootExe.getAbsolutePath()).append("\"\n");
         sb.append("LOADER=\"").append(loaderExe.getAbsolutePath()).append("\"\n");
         sb.append("ROOTFS=\"").append(rootfsDir.getAbsolutePath()).append("\"\n");
+        sb.append("HOST_TMP=\"").append(hostTmpDir.getAbsolutePath()).append("\"\n");
 
         sb.append("export LD_LIBRARY_PATH=\"").append(libPath).append(":$LD_LIBRARY_PATH\"\n");
         sb.append("export PROOT_LOADER=\"$LOADER\"\n");
-        sb.append("export PROOT_TMP_DIR=\"$ROOTFS/tmp\"\n");
+        sb.append("export PROOT_TMP_DIR=\"$HOST_TMP\"\n");
         sb.append("export PROOT_L2S_DIR=\"$ROOTFS/.l2s\"\n");
 
+        sb.append("mkdir -p \"$HOST_TMP\" \"$HOST_TMP/shm\" \"$HOST_TMP/.empty_selinux\"\n");
+        sb.append("chmod 777 \"$HOST_TMP\" \"$HOST_TMP/shm\" 2>/dev/null\n");
         sb.append("mkdir -p \"$ROOTFS/tmp\"\n");
         sb.append("mkdir -p \"$ROOTFS/.l2s\"\n");
-        sb.append("mkdir -p \"$ROOTFS/tmp/.empty_selinux\"\n");
         sb.append("mkdir -p \"$ROOTFS/sys/fs/selinux\" 2>/dev/null\n");
         sb.append("mkdir -p \"$ROOTFS/dev/pts\" \"$ROOTFS/dev/shm\" \"$ROOTFS/dev/fd\" 2>/dev/null\n");
         sb.append("chmod 1777 \"$ROOTFS/tmp\" 2>/dev/null\n");
@@ -1342,38 +1414,73 @@ public class ScriptGenerator {
         sb.append("fi\n");
 
         sb.append("BIND_ARGS=\"\"\n");
-        sb.append("[ -d \"/sys/fs/selinux\" ] || BIND_ARGS=\"$BIND_ARGS -b $ROOTFS/tmp/.empty_selinux:/sys/fs/selinux\"\n");
+        sb.append("[ -d \"/sys/fs/selinux\" ] || BIND_ARGS=\"$BIND_ARGS -b $HOST_TMP/.empty_selinux:/sys/fs/selinux\"\n");
         sb.append("[ -e \"/proc/self/fd\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd:/dev/fd\"\n");
-        sb.append("[ -e \"/proc/self/fd/0\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/0:/dev/stdin\"\n");
-        sb.append("[ -e \"/proc/self/fd/1\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/1:/dev/stdout\"\n");
-        sb.append("[ -e \"/proc/self/fd/2\" ] && BIND_ARGS=\"$BIND_ARGS -b /proc/self/fd/2:/dev/stderr\"\n");
 
-        sb.append("exec \"$PROOT\" \\\n");
-        sb.append("  --kill-on-exit \\\n");
-        sb.append("  --link2symlink \\\n");
-        sb.append("  --sysvipc \\\n");
-        sb.append("  -L \\\n");
-        sb.append("  --kernel-release=6.1.0-Nuxora \\\n");
-        sb.append("  --fix-selinux-xattr \\\n");
-        sb.append("  -0 \\\n");
-        sb.append("  -r \"$ROOTFS\" \\\n");
-        sb.append("  -b /dev \\\n");
-        sb.append("  -b /proc \\\n");
-        sb.append("  -b /sys \\\n");
-        sb.append("  $BIND_ARGS \\\n");
-        sb.append("  -b /dev/urandom:/dev/random \\\n");
-        sb.append("  -b \"$ROOTFS/dev/shm:/dev/shm\" \\\n");
-        sb.append("  -w /root \\\n");
-        sb.append("  /usr/bin/env -i \\\n");
-        sb.append("  HOME=/root \\\n");
-        sb.append("  USER=root \\\n");
-        sb.append("  LOGNAME=root \\\n");
-        sb.append("  SHELL=\"$TARGET_SHELL\" \\\n");
-        sb.append("  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
-        sb.append("  PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
-        sb.append("  TERM=xterm-256color \\\n");
-        sb.append("  LANG=C.UTF-8 \\\n");
-        sb.append("  \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("ENV_BIN=\"\"\n");
+        sb.append("if [ -e \"$ROOTFS/usr/bin/env\" ] || [ -L \"$ROOTFS/usr/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/usr/bin/env\"\n");
+        sb.append("elif [ -e \"$ROOTFS/bin/env\" ] || [ -L \"$ROOTFS/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/bin/env\"\n");
+        sb.append("fi\n");
+
+        sb.append("EXTRA_PROOT_OPTS=\"--sysvipc -L --kernel-release=6.1.0-Nuxora --fix-selinux-xattr\"\n");
+        sb.append("if ! \"$PROOT\" --kill-on-exit --link2symlink $EXTRA_PROOT_OPTS -0 -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("    if \"$PROOT\" --kill-on-exit --link2symlink -0 -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("        EXTRA_PROOT_OPTS=\"\"\n");
+        sb.append("    else\n");
+        sb.append("        unset PROOT_NO_SECCOMP\n");
+        sb.append("        if \"$PROOT\" --kill-on-exit --link2symlink $EXTRA_PROOT_OPTS -0 -r \"$ROOTFS\" -b /dev -b /proc -b /sys -w / \"$TARGET_SHELL\" -c \"exit 0\" >/dev/null 2>&1; then\n");
+        sb.append("            :\n");
+        sb.append("        else\n");
+        sb.append("            EXTRA_PROOT_OPTS=\"\"\n");
+        sb.append("        fi\n");
+        sb.append("    fi\n");
+        sb.append("fi\n");
+
+        sb.append("if [ -n \"$ENV_BIN\" ]; then\n");
+        sb.append("    exec \"$PROOT\" \\\n");
+        sb.append("      --kill-on-exit \\\n");
+        sb.append("      --link2symlink \\\n");
+        sb.append("      $EXTRA_PROOT_OPTS \\\n");
+        sb.append("      -0 \\\n");
+        sb.append("      -r \"$ROOTFS\" \\\n");
+        sb.append("      -b /dev \\\n");
+        sb.append("      -b /proc \\\n");
+        sb.append("      -b /sys \\\n");
+        sb.append("      $BIND_ARGS \\\n");
+        sb.append("      -b /dev/urandom:/dev/random \\\n");
+        sb.append("      -b \"$HOST_TMP/shm:/dev/shm\" \\\n");
+        sb.append("      -w /root \\\n");
+        sb.append("      \"$ENV_BIN\" -i \\\n");
+        sb.append("      HOME=/root \\\n");
+        sb.append("      USER=root \\\n");
+        sb.append("      LOGNAME=root \\\n");
+        sb.append("      SHELL=\"$TARGET_SHELL\" \\\n");
+        sb.append("      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
+        sb.append("      PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
+        sb.append("      TERM=xterm-256color \\\n");
+        sb.append("      LANG=C.UTF-8 \\\n");
+        sb.append("      \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("else\n");
+        sb.append("    export HOME=/root USER=root LOGNAME=root SHELL=\"$TARGET_SHELL\"\n");
+        sb.append("    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
+        sb.append("    export PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8\n");
+        sb.append("    exec \"$PROOT\" \\\n");
+        sb.append("      --kill-on-exit \\\n");
+        sb.append("      --link2symlink \\\n");
+        sb.append("      $EXTRA_PROOT_OPTS \\\n");
+        sb.append("      -0 \\\n");
+        sb.append("      -r \"$ROOTFS\" \\\n");
+        sb.append("      -b /dev \\\n");
+        sb.append("      -b /proc \\\n");
+        sb.append("      -b /sys \\\n");
+        sb.append("      $BIND_ARGS \\\n");
+        sb.append("      -b /dev/urandom:/dev/random \\\n");
+        sb.append("      -b \"$HOST_TMP/shm:/dev/shm\" \\\n");
+        sb.append("      -w /root \\\n");
+        sb.append("      \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("fi\n");
 
         try (FileOutputStream fos = new FileOutputStream(script)) {
             fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
