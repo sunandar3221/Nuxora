@@ -53,6 +53,16 @@
                     android:ellipsize="middle" />
             </LinearLayout>
 
+            <!-- Distro Settings button -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDistroSettings"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="Pengaturan Distro"
+                app:icon="@drawable/ic_nav_settings"
+                app:iconTint="?attr/colorOnSurfaceVariant" />
+
             <!-- Delete button -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDelete"
@@ -90,6 +100,19 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Storage: /sdcard"
+                style="@style/Widget.Material3.Chip.Assist" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipBypassWarning"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Bypass Hapus /sdcard Aktif"
+                android:textColor="#DC2626"
+                android:visibility="gone"
+                app:chipIcon="@drawable/ic_warning_red"
+                app:chipIconTint="@null"
+                app:chipStrokeColor="#DC2626"
+                app:chipStrokeWidth="1dp"
                 style="@style/Widget.Material3.Chip.Assist" />
         </com.google.android.material.chip.ChipGroup>
 

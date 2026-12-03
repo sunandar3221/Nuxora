@@ -15,7 +15,7 @@ import java.util.List;
 public class DistroDatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DATABASE_NAME = "nuxora.db";
-    private static final int DATABASE_VERSION = 2;
+    private static final int DATABASE_VERSION = 3;
 
     public static final String TABLE_INSTALLED = "installed_distros";
     public static final String COL_ID = "id";
@@ -29,6 +29,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
     public static final String COL_DISK_USAGE = "disk_usage";
     public static final String COL_CUSTOM_SHELL = "custom_shell";
     public static final String COL_DEFAULT_USER = "default_user";
+    public static final String COL_BYPASS_SDCARD_PROTECTION = "bypass_sdcard_protection";
 
     private static DistroDatabaseHelper instance;
 
@@ -56,7 +57,8 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 COL_INSTALLED_AT + " INTEGER, " +
                 COL_DISK_USAGE + " TEXT, " +
                 COL_CUSTOM_SHELL + " TEXT, " +
-                COL_DEFAULT_USER + " TEXT)";
+                COL_DEFAULT_USER + " TEXT, " +
+                COL_BYPASS_SDCARD_PROTECTION + " INTEGER DEFAULT 0)";
         db.execSQL(createTable);
     }
 
@@ -65,6 +67,11 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion < 2) {
             try {
                 db.execSQL("ALTER TABLE " + TABLE_INSTALLED + " ADD COLUMN " + COL_DEFAULT_USER + " TEXT DEFAULT 'root'");
+            } catch (Exception ignored) {}
+        }
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE " + TABLE_INSTALLED + " ADD COLUMN " + COL_BYPASS_SDCARD_PROTECTION + " INTEGER DEFAULT 0");
             } catch (Exception ignored) {}
         }
     }
@@ -82,6 +89,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
         cv.put(COL_DISK_USAGE, distro.getDiskUsage());
         cv.put(COL_CUSTOM_SHELL, distro.getCustomShell());
         cv.put(COL_DEFAULT_USER, distro.getDefaultUser());
+        cv.put(COL_BYPASS_SDCARD_PROTECTION, distro.isBypassSdcardProtection() ? 1 : 0);
         return db.insert(TABLE_INSTALLED, null, cv);
     }
 
@@ -96,6 +104,13 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put(COL_MOUNT_SDCARD, mountSdcard ? 1 : 0);
+        db.update(TABLE_INSTALLED, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+    }
+
+    public synchronized void updateBypassSdcardProtection(long id, boolean bypass) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_BYPASS_SDCARD_PROTECTION, bypass ? 1 : 0);
         db.update(TABLE_INSTALLED, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
     }
 
@@ -135,6 +150,10 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                     } else {
                         distro.setDefaultUser("root");
                     }
+                    int bypassIdx = cursor.getColumnIndex(COL_BYPASS_SDCARD_PROTECTION);
+                    if (bypassIdx >= 0 && !cursor.isNull(bypassIdx)) {
+                        distro.setBypassSdcardProtection(cursor.getInt(bypassIdx) == 1);
+                    }
                     list.add(distro);
                 } while (cursor.moveToNext());
             }
@@ -162,6 +181,10 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                     distro.setDefaultUser(cursor.getString(userIdx));
                 } else {
                     distro.setDefaultUser("root");
+                }
+                int bypassIdx = cursor.getColumnIndex(COL_BYPASS_SDCARD_PROTECTION);
+                if (bypassIdx >= 0 && !cursor.isNull(bypassIdx)) {
+                    distro.setBypassSdcardProtection(cursor.getInt(bypassIdx) == 1);
                 }
                 return distro;
             }

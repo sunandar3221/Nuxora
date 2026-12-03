@@ -14,6 +14,7 @@ public class InstalledDistro implements Serializable {
     private String diskUsage;
     private String customShell;
     private String defaultUser;
+    private boolean bypassSdcardProtection;
 
     public InstalledDistro() {
         this.installedAt = System.currentTimeMillis();
@@ -21,6 +22,7 @@ public class InstalledDistro implements Serializable {
         this.isRunning = false;
         this.diskUsage = "0 MB";
         this.defaultUser = "root";
+        this.bypassSdcardProtection = false;
     }
 
     public InstalledDistro(String name, String distroKey, String rootfsPath, ExecutionMode executionMode) {
@@ -117,5 +119,13 @@ public class InstalledDistro implements Serializable {
 
     public void setDefaultUser(String defaultUser) {
         this.defaultUser = defaultUser;
+    }
+
+    public boolean isBypassSdcardProtection() {
+        return bypassSdcardProtection;
+    }
+
+    public void setBypassSdcardProtection(boolean bypassSdcardProtection) {
+        this.bypassSdcardProtection = bypassSdcardProtection;
     }
 }

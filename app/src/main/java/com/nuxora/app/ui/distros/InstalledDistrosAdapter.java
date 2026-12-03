@@ -24,6 +24,7 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
     public interface OnDistroActionListener {
         void onOpenTerminal(InstalledDistro distro);
         void onToggleStartStop(InstalledDistro distro);
+        void onOpenDistroSettings(InstalledDistro distro);
         void onDelete(InstalledDistro distro);
     }
 
@@ -89,6 +90,16 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
             notifyItemChanged(holder.getAdapterPosition());
         });
 
+        // Bypass warning badge
+        if (item.isBypassSdcardProtection()) {
+            holder.chipBypassWarning.setVisibility(View.VISIBLE);
+            holder.chipBypassWarning.setOnClickListener(v -> {
+                if (listener != null) listener.onOpenDistroSettings(item);
+            });
+        } else {
+            holder.chipBypassWarning.setVisibility(View.GONE);
+        }
+
         // Actions
         holder.btnOpenTerminal.setOnClickListener(v -> {
             if (listener != null) listener.onOpenTerminal(item);
@@ -96,6 +107,10 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
 
         holder.btnStartStop.setOnClickListener(v -> {
             if (listener != null) listener.onToggleStartStop(item);
+        });
+
+        holder.btnDistroSettings.setOnClickListener(v -> {
+            if (listener != null) listener.onOpenDistroSettings(item);
         });
 
         holder.btnDelete.setOnClickListener(v -> {
@@ -115,8 +130,10 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
         Chip chipMode;
         Chip chipStatus;
         Chip chipStorage;
+        Chip chipBypassWarning;
         MaterialButton btnStartStop;
         MaterialButton btnOpenTerminal;
+        MaterialButton btnDistroSettings;
         MaterialButton btnDelete;
 
         public ViewHolder(@NonNull View itemView) {
@@ -127,8 +144,10 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
             chipMode = itemView.findViewById(R.id.chipMode);
             chipStatus = itemView.findViewById(R.id.chipStatus);
             chipStorage = itemView.findViewById(R.id.chipStorage);
+            chipBypassWarning = itemView.findViewById(R.id.chipBypassWarning);
             btnStartStop = itemView.findViewById(R.id.btnStartStop);
             btnOpenTerminal = itemView.findViewById(R.id.btnOpenTerminal);
+            btnDistroSettings = itemView.findViewById(R.id.btnDistroSettings);
             btnDelete = itemView.findViewById(R.id.btnDelete);
         }
     }
