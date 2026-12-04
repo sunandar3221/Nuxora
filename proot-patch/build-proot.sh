@@ -142,6 +142,9 @@ build_abi() {
 
     # Build libtalloc.so.2
     "$CC" -shared -fPIC -O2 -D_GNU_SOURCE -I"$TALLOC_SRC" \
+        -DTALLOC_BUILD_VERSION_MAJOR=2 \
+        -DTALLOC_BUILD_VERSION_MINOR=4 \
+        -DTALLOC_BUILD_VERSION_RELEASE=2 \
         -Wl,-soname,libtalloc.so.2 \
         "$TALLOC_SRC/talloc.c" \
         -o "$ABI_STAGE/libtalloc.so.2"
