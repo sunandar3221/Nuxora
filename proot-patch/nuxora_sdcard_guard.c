@@ -9,10 +9,12 @@
 #include <unistd.h>
 
 #include "syscall/nuxora_sdcard_guard.h"
+#include "syscall/syscall.h"
 #include "syscall/sysnum.h"
 #include "tracee/mem.h"
 #include "tracee/reg.h"
 #include "path/path.h"
+#include "path/binding.h"
 
 #define NUXORA_BYPASS_EXPIRE_SEC (3L * 24L * 60L * 60L) /* 3 days = 259200s */
 
