@@ -149,6 +149,7 @@ build_abi() {
         "$TALLOC_SRC/talloc.c" \
         -o "$ABI_STAGE/libtalloc.so.2"
     "$STRIP" --strip-unneeded "$ABI_STAGE/libtalloc.so.2"
+    ln -sf libtalloc.so.2 "$ABI_STAGE/libtalloc.so"
 
     # Build proot + unbundled loader
     cp -a "$WORK_DIR/proot" "$ABI_BUILD/proot"
