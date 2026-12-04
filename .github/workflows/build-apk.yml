@@ -43,6 +43,17 @@ jobs:
             echo "RELEASE_TAG=v${VERSION_NAME}" >> "$GITHUB_ENV"
           fi
 
+      - name: Build Hardened PRoot Binaries (Android NDK)
+        run: |
+          chmod +x proot-patch/build-proot.sh
+          bash proot-patch/build-proot.sh release-proot
+
+      - name: Upload PRoot Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nuxora-PRoot-v${{ env.VERSION_NAME }}
+          path: release-proot/*.tar.gz
+
       - name: Build Debug & Release APKs
         run: ./gradlew assembleDebug assembleRelease
 
@@ -153,3 +164,7 @@ jobs:
             release-apks/Nuxora-v${{ env.VERSION_NAME }}-signed.apk
             release-apks/Nuxora-v${{ env.VERSION_NAME }}-unsigned.apk
             release-apks/Nuxora-v${{ env.VERSION_NAME }}-debug.apk
+            release-proot/proot-arm64-v8a.tar.gz
+            release-proot/proot-armeabi-v7a.tar.gz
+            release-proot/proot-x86_64.tar.gz
+            release-proot/proot-x86.tar.gz

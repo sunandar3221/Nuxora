@@ -19,8 +19,11 @@ import java.util.concurrent.TimeUnit;
 
 public class PRootManager {
 
+    public static final String PROOT_BINARY_VERSION = "v1.6.3-nuxora-guard";
+
     private static final String[] PROOT_RELEASE_URL_BASES = new String[]{
             "https://github.com/sunandar3221/Nuxora/releases/latest/download/proot-",
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.3/proot-",
             "https://github.com/sunandar3221/Nuxora/releases/download/v1.4.3/proot-"
     };
 
@@ -62,9 +65,19 @@ public class PRootManager {
     public boolean isProotInstalled() {
         File loader = new File(binDir, "loader");
         File talloc = new File(binDir, "libtalloc.so.2");
-        return prootBin.exists() && prootBin.length() > 0 &&
-               loader.exists() && loader.length() > 0 &&
-               talloc.exists() && talloc.length() > 0;
+        File verFile = new File(binDir, ".proot_version");
+        boolean filesOk = prootBin.exists() && prootBin.length() > 0 &&
+                loader.exists() && loader.length() > 0 &&
+                talloc.exists() && talloc.length() > 0;
+        if (!filesOk || !verFile.exists()) {
+            return false;
+        }
+        try {
+            String ver = new String(java.nio.file.Files.readAllBytes(verFile.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+            return PROOT_BINARY_VERSION.equals(ver);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
@@ -158,6 +171,11 @@ public class PRootManager {
                 } catch (Exception ignored) {}
             }
         }
+
+        // Save version marker so future hardened PRoot upgrades auto-trigger
+        try (FileOutputStream fos = new FileOutputStream(new File(binDir, ".proot_version"))) {
+            fos.write(PROOT_BINARY_VERSION.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception ignored) {}
     }
 
     private String resolveAssetArchDir() {

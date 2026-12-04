@@ -482,6 +482,22 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
                 };
             } else {
                 PRootManager prootManager = new PRootManager(this);
+                if (!prootManager.isProotInstalled()) {
+                    Toast.makeText(this, "Memperbarui binary PRoot keamanan terbaru…", Toast.LENGTH_SHORT).show();
+                    new Thread(() -> {
+                        try {
+                            prootManager.ensureProotBinary(null);
+                            runOnUiThread(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    startNewSession(targetDistro);
+                                }
+                            });
+                        } catch (Exception ex) {
+                            runOnUiThread(() -> Toast.makeText(this, "Gagal mengunduh PRoot: " + ex.getMessage(), Toast.LENGTH_LONG).show());
+                        }
+                    }).start();
+                    return;
+                }
                 File script = ScriptGenerator.createProotLaunchScript(prootManager, new File(targetDistro.getRootfsPath()), targetDistro);
                 shellPath = "/system/bin/sh";
                 args = new String[]{"sh", script.getAbsolutePath()};

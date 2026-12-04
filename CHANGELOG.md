@@ -1,5 +1,13 @@
 # Changelog Nuxora
 
+## v1.6.3
+### Proteksi Syscall-Level di Source Code PRoot (Anti-Bypass Total)
+- **Patch Langsung di Source Code PRoot (`nuxora_sdcard_guard.c`)**: Memodifikasi `termux/proot` (`src/syscall/enter.c`) dan mengompilasinya otomatis lewat GitHub Actions (Android NDK) untuk seluruh arsitektur (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).
+- **Blokir di Level `ptrace` / Syscall Sebelum Menyentuh Kernel**: Mencegat langsung syscall `unlink`, `unlinkat`, `rmdir`, `rename`, `renameat`, `renameat2`, `truncate`, `truncate64`, serta `open`/`openat`/`openat2` dengan flag `O_TRUNC` terhadap path host `/storage/emulated/0`, `/sdcard`, `/mnt/sdcard`, `/storage/self/primary`, dan `/storage/*` dengan mengembalikan `-EACCES`.
+- **Mustahil Ditembus Metode Apa Pun**: Binary C/C++/Rust/Go statis, assembly syscall langsung, `rm`, `mv`, `dd`, `> file`, `truncate`, `busybox`, Python `-S`, Node.js, Perl, PHP, symlink, maupun path traversal `..` semuanya otomatis ditahan di level PRoot.
+- **Tetap Mendukung Whitelist Folder & Auto-Expire Bypass 3 Hari**: PRoot membaca langsung `/etc/.nuxora_allowed_sdcard_paths` dan `/etc/.nuxora_bypass_sdcard_delete` beserta timer kedaluwarsa 3 hari.
+- **Auto-Upgrade Binary PRoot**: Aplikasi otomatis memperbarui binary PRoot lama ke versi hardened `v1.6.3-nuxora-guard` saat terminal dibuka.
+
 ## v1.6.2
 ### Perbaikan Keamanan Kritis (Anti-Bypass Hapus `/sdcard`)
 - **Resolusi Path Kanonis (Anti Symlink & Traversal `..`)**: Proteksi kini meresolve `readlink -f` / `realpath` pada target dan parent directory, sehingga trik `ln -s /sdcard/DCIM /tmp/x && rm /tmp/x/foto.jpg`, `rm /tmp/../sdcard/file`, serta `/storage/self/primary/...` & `/storage/*` seluruhnya ikut diblokir.
