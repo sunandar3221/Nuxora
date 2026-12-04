@@ -162,7 +162,7 @@ build_abi() {
         OBJDUMP="$OBJDUMP" \
         HAS_LOADER_32BIT="" \
         PROOT_UNBUNDLE_LOADER="/data/local/tmp/loader" \
-        CFLAGS="-I$TALLOC_SRC -O2 -Wall -Wno-error=implicit-function-declaration -Wno-implicit-function-declaration $EXTRA_CFLAGS -DARG_MAX=131072" \
+        CFLAGS="-I$TALLOC_SRC -O2 -Wall -Wno-error=implicit-function-declaration -Wno-implicit-function-declaration $EXTRA_CFLAGS -DARG_MAX=131072 -DPROOT_UNBUNDLE_LOADER=\\\"/data/local/tmp/loader\\\"" \
         LDFLAGS="-L$ABI_STAGE -ltalloc -Wl,-rpath,\$ORIGIN -Wl,-z,noexecstack" \
         proot
 
