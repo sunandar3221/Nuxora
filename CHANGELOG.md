@@ -1,5 +1,9 @@
 # Changelog Nuxora
 
+## v1.6.6
+### Tampilan & Katalog
+- **Logo Resmi Distro Format WebP**: Mengganti seluruh 10 logo distro di katalog, daftar distro terpasang, wizard instalasi, dan drawer terminal menggunakan **logo resmi asli** masing-masing distro yang dikompresi ke format **WebP transparan (`192x192`)** agar tajam namun tetap super ringan (~2–5 KB per ikon).
+
 ## v1.6.5
 ### Tampilan & Katalog
 - **Logo Khusus untuk Seluruh 10 Distro di Katalog**: Menambahkan ikon vektor khas masing-masing distro (**Ubuntu**, **Debian**, **Kali Linux**, **Alpine Linux**, **Arch Linux**, **Fedora Linux**, **openSUSE Leap**, **Parrot OS**, **Void Linux**, dan **CentOS Stream**) menggantikan ikon centang generik.
