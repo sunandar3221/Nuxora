@@ -397,6 +397,14 @@ public class ScriptGenerator {
             File usrLocalBin = new File(rootfsDir, "usr/local/bin");
             if (!usrLocalBin.exists()) usrLocalBin.mkdirs();
 
+            // Hidden internal directory for real binaries (outside PATH so users/scripts can't call rm.real directly)
+            File hiddenBinDir = new File(rootfsDir, "usr/lib/.nuxora_bin");
+            if (!hiddenBinDir.exists()) hiddenBinDir.mkdirs();
+            File hiddenReal = new File(hiddenBinDir, binaryName);
+            if (hiddenReal.exists() && isNuxoraWrapperFile(hiddenReal)) {
+                hiddenReal.delete();
+            }
+
             File localWrapper = new File(usrLocalBin, binaryName);
             writeFile(localWrapper, wrapperContent);
             localWrapper.setExecutable(true, false);
@@ -407,19 +415,20 @@ public class ScriptGenerator {
             };
 
             for (File target : targets) {
+                File legacyReal = new File(target.getParentFile(), binaryName + ".real");
+                if (legacyReal.exists()) {
+                    if (isNuxoraWrapperFile(legacyReal)) {
+                        legacyReal.delete();
+                    } else if (!hiddenReal.exists()) {
+                        legacyReal.renameTo(hiddenReal);
+                        hiddenReal.setExecutable(true, false);
+                    } else {
+                        legacyReal.delete();
+                    }
+                }
+
                 if (!target.exists() && !java.nio.file.Files.isSymbolicLink(target.toPath())) {
                     continue;
-                }
-                File realFile = new File(target.getParentFile(), binaryName + ".real");
-                if (realFile.exists()) {
-                    // Heal corrupted .real if an older version accidentally renamed a wrapper to .real
-                    if (isNuxoraWrapperFile(realFile)) {
-                        realFile.delete();
-                    } else {
-                        writeFile(target, wrapperContent);
-                        target.setExecutable(true, false);
-                        continue;
-                    }
                 }
 
                 if (java.nio.file.Files.isSymbolicLink(target.toPath())) {
@@ -428,16 +437,12 @@ public class ScriptGenerator {
                         String realName = realPath.getFileName().toString();
                         if (realName.equals(binaryName)) {
                             File resolvedFile = realPath.toFile();
-                            File resolvedReal = new File(resolvedFile.getParentFile(), binaryName + ".real");
-                            if (!resolvedReal.exists() && !isNuxoraWrapperFile(resolvedFile)) {
-                                resolvedFile.renameTo(resolvedReal);
-                                resolvedReal.setExecutable(true, false);
-                                writeFile(resolvedFile, wrapperContent);
-                                resolvedFile.setExecutable(true, false);
-                            } else if (resolvedReal.exists() && !isNuxoraWrapperFile(resolvedReal)) {
-                                writeFile(resolvedFile, wrapperContent);
-                                resolvedFile.setExecutable(true, false);
+                            if (!hiddenReal.exists() && !isNuxoraWrapperFile(resolvedFile)) {
+                                resolvedFile.renameTo(hiddenReal);
+                                hiddenReal.setExecutable(true, false);
                             }
+                            writeFile(resolvedFile, wrapperContent);
+                            resolvedFile.setExecutable(true, false);
                         } else {
                             target.delete();
                             writeFile(target, wrapperContent);
@@ -452,12 +457,15 @@ public class ScriptGenerator {
                     }
                 } else {
                     if (isNuxoraWrapperFile(target)) {
-                        // Already a wrapper — just update it, NEVER rename it to .real!
                         writeFile(target, wrapperContent);
                         target.setExecutable(true, false);
                     } else {
-                        target.renameTo(realFile);
-                        realFile.setExecutable(true, false);
+                        if (!hiddenReal.exists()) {
+                            target.renameTo(hiddenReal);
+                            hiddenReal.setExecutable(true, false);
+                        } else {
+                            target.delete();
+                        }
                         writeFile(target, wrapperContent);
                         target.setExecutable(true, false);
                     }
@@ -475,6 +483,32 @@ public class ScriptGenerator {
                 "        *\"Nuxora Protected\"*) return 0 ;;\n" +
                 "    esac\n" +
                 "    return 1\n" +
+                "}\n" +
+                "_resolve_canon() {\n" +
+                "    _in=\"$1\"\n" +
+                "    [ -z \"$_in\" ] && return\n" +
+                "    _res=\"\"\n" +
+                "    if command -v readlink >/dev/null 2>&1; then\n" +
+                "        _res=\"$(readlink -f \"$_in\" 2>/dev/null || true)\"\n" +
+                "    fi\n" +
+                "    if [ -z \"$_res\" ] && command -v realpath >/dev/null 2>&1; then\n" +
+                "        _res=\"$(realpath -m \"$_in\" 2>/dev/null || realpath \"$_in\" 2>/dev/null || true)\"\n" +
+                "    fi\n" +
+                "    if [ -z \"$_res\" ]; then\n" +
+                "        _t=\"$_in\"\n" +
+                "        while [ \"${_t%/}\" != \"$_t\" ]; do _t=\"${_t%/}\"; done\n" +
+                "        [ -z \"$_t\" ] && _t=\"/\"\n" +
+                "        case \"$_t\" in\n" +
+                "            /*) _res=\"$_t\" ;;\n" +
+                "            .) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)\" ;;\n" +
+                "            ./*) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)/${_t#./}\" ;;\n" +
+                "            *) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)/$_t\" ;;\n" +
+                "        esac\n" +
+                "    fi\n" +
+                "    while [ \"${_res#//}\" != \"$_res\" ]; do _res=\"/${_res#//}\"; done\n" +
+                "    while [ \"${_res%/}\" != \"$_res\" ]; do _res=\"${_res%/}\"; done\n" +
+                "    [ -z \"$_res\" ] && _res=\"/\"\n" +
+                "    printf '%s' \"$_res\"\n" +
                 "}\n" +
                 "is_allowed_sdcard_subpath() {\n" +
                 "    _rel=\"$1\"\n" +
@@ -496,28 +530,11 @@ public class ScriptGenerator {
                 "    done < \"/etc/.nuxora_allowed_sdcard_paths\"\n" +
                 "    return 1\n" +
                 "}\n" +
-                "is_protected_target() {\n" +
-                "    _raw=\"$1\"\n" +
-                "    [ -z \"$_raw\" ] && return 1\n" +
-                "    case \"$_raw\" in\n" +
-                "        '/*') return 0 ;;\n" +
-                "    esac\n" +
-                "    _t=\"$_raw\"\n" +
-                "    while [ \"${_t%/}\" != \"$_t\" ]; do\n" +
-                "        _t=\"${_t%/}\"\n" +
-                "    done\n" +
-                "    [ -z \"$_t\" ] && _t=\"/\"\n" +
-                "    case \"$_t\" in\n" +
-                "        /*) _abs=\"$_t\" ;;\n" +
-                "        .) _abs=\"$(pwd 2>/dev/null)\" ;;\n" +
-                "        ./*) _abs=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
-                "        *) _abs=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
-                "    esac\n" +
-                "    while [ \"${_abs#//}\" != \"$_abs\" ]; do _abs=\"/${_abs#//}\"; done\n" +
-                "    while [ \"${_abs%/}\" != \"$_abs\" ]; do _abs=\"${_abs%/}\"; done\n" +
-                "    [ -z \"$_abs\" ] && _abs=\"/\"\n" +
+                "_check_abs_protected() {\n" +
+                "    _abs=\"$1\"\n" +
+                "    [ -z \"$_abs\" ] && return 1\n" +
                 "    case \"$_abs\" in\n" +
-                "        /|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/root/sdcard|/home/*/sdcard)\n" +
+                "        /|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/storage/self|/storage/self/primary|/root/sdcard|/home/*/sdcard)\n" +
                 "            return 0\n" +
                 "            ;;\n" +
                 "    esac\n" +
@@ -526,8 +543,10 @@ public class ScriptGenerator {
                 "        /sdcard/*) _sd_rel=\"${_abs#/sdcard/}\" ;;\n" +
                 "        /mnt/sdcard/*) _sd_rel=\"${_abs#/mnt/sdcard/}\" ;;\n" +
                 "        /storage/emulated/0/*) _sd_rel=\"${_abs#/storage/emulated/0/}\" ;;\n" +
+                "        /storage/self/primary/*) _sd_rel=\"${_abs#/storage/self/primary/}\" ;;\n" +
                 "        /root/sdcard/*) _sd_rel=\"${_abs#/root/sdcard/}\" ;;\n" +
                 "        /home/*/sdcard/*) _sd_rel=\"${_abs#/home/*/sdcard/}\" ;;\n" +
+                "        /storage/*) return 0 ;;\n" +
                 "    esac\n" +
                 "    if [ -n \"$_sd_rel\" ]; then\n" +
                 "        if is_allowed_sdcard_subpath \"$_sd_rel\"; then\n" +
@@ -537,19 +556,51 @@ public class ScriptGenerator {
                 "    fi\n" +
                 "    return 1\n" +
                 "}\n" +
-                "is_sdcard_path() {\n" +
-                "    _t=\"$1\"\n" +
-                "    [ -z \"$_t\" ] && return 1\n" +
+                "is_protected_target() {\n" +
+                "    _raw=\"$1\"\n" +
+                "    [ -z \"$_raw\" ] && return 1\n" +
+                "    case \"$_raw\" in\n" +
+                "        '/*') return 0 ;;\n" +
+                "    esac\n" +
+                "    # 1. Check logical path\n" +
+                "    _t=\"$_raw\"\n" +
                 "    while [ \"${_t%/}\" != \"$_t\" ]; do _t=\"${_t%/}\"; done\n" +
                 "    [ -z \"$_t\" ] && _t=\"/\"\n" +
                 "    case \"$_t\" in\n" +
-                "        /*) _a=\"$_t\" ;;\n" +
-                "        .) _a=\"$(pwd 2>/dev/null)\" ;;\n" +
-                "        ./*) _a=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
-                "        *) _a=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
+                "        /*) _log=\"$_t\" ;;\n" +
+                "        .) _log=\"$(pwd 2>/dev/null)\" ;;\n" +
+                "        ./*) _log=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
+                "        *) _log=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
                 "    esac\n" +
-                "    case \"$_a\" in\n" +
-                "        /sdcard|/sdcard/*|/mnt/sdcard|/mnt/sdcard/*|/storage/emulated/0|/storage/emulated/0/*|/root/sdcard|/root/sdcard/*|/home/*/sdcard|/home/*/sdcard/*)\n" +
+                "    while [ \"${_log#//}\" != \"$_log\" ]; do _log=\"/${_log#//}\"; done\n" +
+                "    while [ \"${_log%/}\" != \"$_log\" ]; do _log=\"${_log%/}\"; done\n" +
+                "    [ -z \"$_log\" ] && _log=\"/\"\n" +
+                "    if _check_abs_protected \"$_log\"; then\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    # 2. Check canonical physical path (blocks symlinks & '..' traversal!)\n" +
+                "    _canon=\"$(_resolve_canon \"$_raw\")\"\n" +
+                "    if _check_abs_protected \"$_canon\"; then\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    # 3. Also resolve parent dir in case target itself is a non-existent or broken leaf inside a symlinked sdcard dir\n" +
+                "    case \"$_raw\" in\n" +
+                "        */*)\n" +
+                "            _pdir=\"${_raw%/*}\"\n" +
+                "            _leaf=\"${_raw##*/}\"\n" +
+                "            [ -z \"$_pdir\" ] && _pdir=\"/\"\n" +
+                "            _pcanon=\"$(_resolve_canon \"$_pdir\")\"\n" +
+                "            if [ -n \"$_pcanon\" ] && _check_abs_protected \"$_pcanon/$_leaf\"; then\n" +
+                "                return 0\n" +
+                "            fi\n" +
+                "            ;;\n" +
+                "    esac\n" +
+                "    return 1\n" +
+                "}\n" +
+                "is_sdcard_path() {\n" +
+                "    _c=\"$(_resolve_canon \"$1\")\"\n" +
+                "    case \"$_c\" in\n" +
+                "        /sdcard|/sdcard/*|/mnt/sdcard|/mnt/sdcard/*|/storage|/storage/*|/root/sdcard|/root/sdcard/*|/home/*/sdcard|/home/*/sdcard/*)\n" +
                 "            return 0 ;;\n" +
                 "    esac\n" +
                 "    return 1\n" +
@@ -564,7 +615,9 @@ public class ScriptGenerator {
                 "    case \"$_last\" in ''|*[!0-9]*) _last=0 ;; esac\n" +
                 "    case \"$_now\" in ''|*[!0-9]*) _now=0 ;; esac\n" +
                 "    if [ \"$_now\" -gt 0 ] && [ \"$_last\" -gt 0 ] && [ $((_now - _last)) -ge 259200 ]; then\n" +
-                "        if [ -x \"/usr/bin/rm.real\" ] && ! is_nuxora_wrapper \"/usr/bin/rm.real\"; then\n" +
+                "        if [ -x \"/usr/lib/.nuxora_bin/rm\" ] && ! is_nuxora_wrapper \"/usr/lib/.nuxora_bin/rm\"; then\n" +
+                "            /usr/lib/.nuxora_bin/rm -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
+                "        elif [ -x \"/usr/bin/rm.real\" ] && ! is_nuxora_wrapper \"/usr/bin/rm.real\"; then\n" +
                 "            /usr/bin/rm.real -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
                 "        elif [ -x \"/bin/rm.real\" ] && ! is_nuxora_wrapper \"/bin/rm.real\"; then\n" +
                 "            /bin/rm.real -f /etc/.nuxora_bypass_sdcard_delete /etc/.nuxora_bypass_last_activity 2>/dev/null || true\n" +
@@ -593,7 +646,9 @@ public class ScriptGenerator {
 
     private static String getRealBinaryFinder(String cmd, String varName) {
         return varName + "=\"\"\n" +
-                "if [ -x \"/usr/bin/" + cmd + ".real\" ] && ! is_nuxora_wrapper \"/usr/bin/" + cmd + ".real\"; then\n" +
+                "if [ -x \"/usr/lib/.nuxora_bin/" + cmd + "\" ] && ! is_nuxora_wrapper \"/usr/lib/.nuxora_bin/" + cmd + "\"; then\n" +
+                "    " + varName + "=\"/usr/lib/.nuxora_bin/" + cmd + "\"\n" +
+                "elif [ -x \"/usr/bin/" + cmd + ".real\" ] && ! is_nuxora_wrapper \"/usr/bin/" + cmd + ".real\"; then\n" +
                 "    " + varName + "=\"/usr/bin/" + cmd + ".real\"\n" +
                 "elif [ -x \"/bin/" + cmd + ".real\" ] && ! is_nuxora_wrapper \"/bin/" + cmd + ".real\"; then\n" +
                 "    " + varName + "=\"/bin/" + cmd + ".real\"\n" +
@@ -739,7 +794,7 @@ public class ScriptGenerator {
                 "has_delete=0\n" +
                 "for arg in \"$@\"; do\n" +
                 "    case \"$arg\" in\n" +
-                "        -delete)\n" +
+                "        -delete|-exec|-execdir|-ok|-okdir)\n" +
                 "            has_delete=1\n" +
                 "            break\n" +
                 "            ;;\n" +
@@ -747,28 +802,39 @@ public class ScriptGenerator {
                 "done\n" +
                 "\n" +
                 "if [ \"$has_delete\" -eq 1 ]; then\n" +
-                "    cur_pwd=\"$(pwd 2>/dev/null)\"\n" +
-                "    case \"$cur_pwd\" in\n" +
-                "        /|/root|/home/*)\n" +
-                "            echo \"[Nuxora Security] Perintah find dengan -delete pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "            exit 1\n" +
-                "            ;;\n" +
-                "    esac\n" +
-                "    if is_protected_target \"$cur_pwd\"; then\n" +
-                "        echo \"[Nuxora Security] Perintah find dengan -delete pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "        exit 1\n" +
-                "    fi\n" +
+                "    is_destructive=0\n" +
                 "    for arg in \"$@\"; do\n" +
                 "        case \"$arg\" in\n" +
-                "            -*) ;;\n" +
-                "            *)\n" +
-                "                if is_protected_target \"$arg\"; then\n" +
-                "                    echo \"[Nuxora Security] Perintah find dengan -delete pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                    exit 1\n" +
-                "                fi\n" +
+                "            -delete|rm|*/rm|rmdir|*/rmdir|unlink|*/unlink|mv|*/mv|shred|*/shred|truncate|*/truncate|dd|*/dd|busybox|*/busybox)\n" +
+                "                is_destructive=1\n" +
+                "                break\n" +
                 "                ;;\n" +
                 "        esac\n" +
                 "    done\n" +
+                "    if [ \"$is_destructive\" -eq 1 ]; then\n" +
+                "        cur_pwd=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)\"\n" +
+                "        case \"$cur_pwd\" in\n" +
+                "            /|/root|/home/*)\n" +
+                "                echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                exit 1\n" +
+                "                ;;\n" +
+                "        esac\n" +
+                "        if is_protected_target \"$cur_pwd\"; then\n" +
+                "            echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "            exit 1\n" +
+                "        fi\n" +
+                "        for arg in \"$@\"; do\n" +
+                "            case \"$arg\" in\n" +
+                "                -*) ;;\n" +
+                "                *)\n" +
+                "                    if is_protected_target \"$arg\"; then\n" +
+                "                        echo \"[Nuxora Security] Perintah find destruktif pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                        exit 1\n" +
+                "                    fi\n" +
+                "                    ;;\n" +
+                "            esac\n" +
+                "        done\n" +
+                "    fi\n" +
                 "fi\n" +
                 "\n" +
                 "exec $REAL_FIND \"$@\"\n";
@@ -804,6 +870,323 @@ public class ScriptGenerator {
                 "fi\n" +
                 "\n" +
                 "exec $REAL_RSYNC \"$@\"\n";
+    }
+
+    private static String getMvWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Protected mv wrapper\n" +
+                getWrapperCommonHelpers() +
+                getRealBinaryFinder("mv", "REAL_MV") +
+                "\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
+                "    exec $REAL_MV \"$@\"\n" +
+                "fi\n" +
+                "\n" +
+                "end_opts=0\n" +
+                "for arg in \"$@\"; do\n" +
+                "    if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
+                "        end_opts=1\n" +
+                "        continue\n" +
+                "    fi\n" +
+                "    if [ \"$end_opts\" -eq 0 ]; then\n" +
+                "        case \"$arg\" in -*) continue ;; esac\n" +
+                "    fi\n" +
+                "    if is_protected_target \"$arg\"; then\n" +
+                "        echo \"[Nuxora Security] Pemindahan/timpa '$arg' dengan mv DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "        exit 1\n" +
+                "    fi\n" +
+                "done\n" +
+                "\n" +
+                "exec $REAL_MV \"$@\"\n";
+    }
+
+    private static String getShredWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Protected shred wrapper\n" +
+                getWrapperCommonHelpers() +
+                getRealBinaryFinder("shred", "REAL_SHRED") +
+                "\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
+                "    exec $REAL_SHRED \"$@\"\n" +
+                "fi\n" +
+                "\n" +
+                "for arg in \"$@\"; do\n" +
+                "    case \"$arg\" in -*) continue ;; esac\n" +
+                "    if is_protected_target \"$arg\"; then\n" +
+                "        echo \"[Nuxora Security] Perintah shred pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "        exit 1\n" +
+                "    fi\n" +
+                "done\n" +
+                "\n" +
+                "exec $REAL_SHRED \"$@\"\n";
+    }
+
+    private static String getTruncateWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Protected truncate wrapper\n" +
+                getWrapperCommonHelpers() +
+                getRealBinaryFinder("truncate", "REAL_TRUNCATE") +
+                "\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
+                "    exec $REAL_TRUNCATE \"$@\"\n" +
+                "fi\n" +
+                "\n" +
+                "skip_next=0\n" +
+                "for arg in \"$@\"; do\n" +
+                "    if [ \"$skip_next\" -eq 1 ]; then skip_next=0; continue; fi\n" +
+                "    case \"$arg\" in\n" +
+                "        -s|-r|--size|--reference) skip_next=1; continue ;;\n" +
+                "        -*) continue ;;\n" +
+                "    esac\n" +
+                "    if is_protected_target \"$arg\"; then\n" +
+                "        echo \"[Nuxora Security] Perintah truncate pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "        exit 1\n" +
+                "    fi\n" +
+                "done\n" +
+                "\n" +
+                "exec $REAL_TRUNCATE \"$@\"\n";
+    }
+
+    private static String getDdWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Protected dd wrapper\n" +
+                getWrapperCommonHelpers() +
+                getRealBinaryFinder("dd", "REAL_DD") +
+                "\n" +
+                "if check_bypass_or_expire \"$@\"; then\n" +
+                "    exec $REAL_DD \"$@\"\n" +
+                "fi\n" +
+                "\n" +
+                "for arg in \"$@\"; do\n" +
+                "    case \"$arg\" in\n" +
+                "        of=*)\n" +
+                "            _target=\"${arg#of=}\"\n" +
+                "            if is_protected_target \"$_target\"; then\n" +
+                "                echo \"[Nuxora Security] Perintah dd menimpa '$_target' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                exit 1\n" +
+                "            fi\n" +
+                "            ;;\n" +
+                "    esac\n" +
+                "done\n" +
+                "\n" +
+                "exec $REAL_DD \"$@\"\n";
+    }
+
+    private static void setupSafeBusyboxLocalWrapper(File rootfsDir) {
+        try {
+            File usrLocalBin = new File(rootfsDir, "usr/local/bin");
+            if (!usrLocalBin.exists()) usrLocalBin.mkdirs();
+            File localBusybox = new File(usrLocalBin, "busybox");
+            // Safe: ONLY lives in /usr/local/bin/busybox (never replaces /bin/busybox so /bin/sh stays intact!)
+            String content = "#!/bin/sh\n" +
+                    "# Nuxora Protected busybox wrapper\n" +
+                    "REAL_BB=\"\"\n" +
+                    "if [ -x \"/bin/busybox\" ]; then REAL_BB=\"/bin/busybox\"\n" +
+                    "elif [ -x \"/usr/bin/busybox\" ]; then REAL_BB=\"/usr/bin/busybox\"\n" +
+                    "else echo \"[Nuxora Security] busybox tidak ditemukan!\" >&2; exit 1; fi\n" +
+                    "case \"$1\" in\n" +
+                    "    rm|rmdir|unlink|mv|find|shred|truncate|dd)\n" +
+                    "        _cmd=\"$1\"; shift\n" +
+                    "        exec \"/usr/local/bin/$_cmd\" \"$@\"\n" +
+                    "        ;;\n" +
+                    "esac\n" +
+                    "exec \"$REAL_BB\" \"$@\"\n";
+            writeFile(localBusybox, content);
+            localBusybox.setExecutable(true, false);
+        } catch (Exception ignored) {}
+    }
+
+    private static void setupRuntimeLanguageGuards(File rootfsDir) {
+        try {
+            File usrLocalBin = new File(rootfsDir, "usr/local/bin");
+            if (!usrLocalBin.exists()) usrLocalBin.mkdirs();
+
+            // 1. Hardened python / python3 wrappers (prevent -S/-I/-E from skipping sitecustomize.py)
+            String pyWrapper = "#!/bin/sh\n" +
+                    "# Nuxora Protected python wrapper\n" +
+                    "export PYTHONPATH=\"/usr/local/lib/nuxora_python:${PYTHONPATH}\"\n" +
+                    "REAL_PY=\"\"\n" +
+                    "for _p in \"/usr/bin/$(basename \"$0\")\" \"/bin/$(basename \"$0\")\" /usr/bin/python3 /usr/bin/python; do\n" +
+                    "    if [ -x \"$_p\" ] && [ \"$_p\" != \"$0\" ]; then REAL_PY=\"$_p\"; break; fi\n" +
+                    "done\n" +
+                    "[ -n \"$REAL_PY\" ] || { echo \"Python tidak ditemukan.\" >&2; exit 127; }\n" +
+                    "argc=$#; i=0\n" +
+                    "while [ \"$i\" -lt \"$argc\" ]; do\n" +
+                    "    i=$((i + 1)); arg=\"$1\"; shift\n" +
+                    "    case \"$arg\" in\n" +
+                    "        -S|-I|-E) continue ;;\n" +
+                    "        *) set -- \"$@\" \"$arg\" ;;\n" +
+                    "    esac\n" +
+                    "done\n" +
+                    "exec \"$REAL_PY\" \"$@\"\n";
+            if (new File(rootfsDir, "usr/bin/python3").exists() || new File(rootfsDir, "bin/python3").exists()) {
+                File f = new File(usrLocalBin, "python3");
+                writeFile(f, pyWrapper);
+                f.setExecutable(true, false);
+            }
+            if (new File(rootfsDir, "usr/bin/python").exists() || new File(rootfsDir, "bin/python").exists()) {
+                File f = new File(usrLocalBin, "python");
+                writeFile(f, pyWrapper);
+                f.setExecutable(true, false);
+            }
+
+            // 2. Node.js fs guard (/usr/local/lib/nuxora_node/guard.js + /usr/local/bin/node wrapper)
+            File nodeDir = new File(rootfsDir, "usr/local/lib/nuxora_node");
+            if (!nodeDir.exists()) nodeDir.mkdirs();
+            String nodeGuard = "const fs = require('fs');\n" +
+                    "const path = require('path');\n" +
+                    "const BYPASS_FLAG = '/etc/.nuxora_bypass_sdcard_delete';\n" +
+                    "const BYPASS_TS = '/etc/.nuxora_bypass_last_activity';\n" +
+                    "const ALLOW_FILE = '/etc/.nuxora_allowed_sdcard_paths';\n" +
+                    "const EXPIRE_SEC = 259200;\n" +
+                    "const origUnlinkSync = fs.unlinkSync.bind(fs);\n" +
+                    "function resolveReal(p) {\n" +
+                    "  try { return fs.realpathSync(p); } catch (_) {}\n" +
+                    "  try {\n" +
+                    "    const abs = path.resolve(String(p));\n" +
+                    "    const dir = fs.realpathSync(path.dirname(abs));\n" +
+                    "    return path.join(dir, path.basename(abs));\n" +
+                    "  } catch (_) { return path.resolve(String(p)); }\n" +
+                    "}\n" +
+                    "function isAllowed(rel) {\n" +
+                    "  if (!rel || /(^|\\/)\\.\\.(\\/|$)/.test(rel)) return false;\n" +
+                    "  try {\n" +
+                    "    if (!fs.existsSync(ALLOW_FILE)) return false;\n" +
+                    "    const lines = fs.readFileSync(ALLOW_FILE, 'utf8').split(/\\r?\\n/);\n" +
+                    "    for (const raw of lines) {\n" +
+                    "      const a = raw.trim().replace(/^\\/+|\\/+$/g, '');\n" +
+                    "      if (a && (rel === a || rel.startsWith(a + '/'))) return true;\n" +
+                    "    }\n" +
+                    "  } catch (_) {}\n" +
+                    "  return false;\n" +
+                    "}\n" +
+                    "function checkBypass(abs) {\n" +
+                    "  try {\n" +
+                    "    if (!fs.existsSync(BYPASS_FLAG)) return false;\n" +
+                    "    const now = Math.floor(Date.now() / 1000);\n" +
+                    "    let last = 0;\n" +
+                    "    try { last = parseInt(fs.readFileSync(BYPASS_TS, 'utf8').trim(), 10) || 0; } catch (_) {}\n" +
+                    "    if (last > 0 && (now - last) >= EXPIRE_SEC) {\n" +
+                    "      try { origUnlinkSync(BYPASS_FLAG); } catch (_) {}\n" +
+                    "      try { origUnlinkSync(BYPASS_TS); } catch (_) {}\n" +
+                    "      process.stderr.write('[Nuxora Security] Bypass hapus /sdcard telah KEDALUWARSA (3 hari idle). Perlindungan aktif kembali!\\n');\n" +
+                    "      return false;\n" +
+                    "    }\n" +
+                    "    if (/^\\/(sdcard|mnt\\/sdcard|storage|root\\/sdcard|home\\/[^/]+\\/sdcard)(\\/|$)/.test(abs) || last === 0) {\n" +
+                    "      try { fs.writeFileSync(BYPASS_TS, String(now) + '\\n'); } catch (_) {}\n" +
+                    "    }\n" +
+                    "    return true;\n" +
+                    "  } catch (_) { return false; }\n" +
+                    "}\n" +
+                    "function isProtected(p) {\n" +
+                    "  if (!p) return false;\n" +
+                    "  const abs = resolveReal(p).replace(/\\/+$/, '') || '/';\n" +
+                    "  if (checkBypass(abs)) return false;\n" +
+                    "  if (['/', '/sdcard', '/mnt/sdcard', '/storage', '/storage/emulated', '/storage/emulated/0', '/storage/self', '/storage/self/primary', '/root/sdcard'].includes(abs)) return true;\n" +
+                    "  if (/^\\/home\\/[^/]+\\/sdcard$/.test(abs)) return true;\n" +
+                    "  let rel = null;\n" +
+                    "  for (const pfx of ['/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/storage/self/primary/', '/root/sdcard/']) {\n" +
+                    "    if (abs.startsWith(pfx)) { rel = abs.slice(pfx.length); break; }\n" +
+                    "  }\n" +
+                    "  if (rel === null) {\n" +
+                    "    const m = abs.match(/^\\/home\\/[^/]+\\/sdcard\\/(.+)$/);\n" +
+                    "    if (m) rel = m[1];\n" +
+                    "  }\n" +
+                    "  if (rel !== null) return !isAllowed(rel);\n" +
+                    "  if (abs.startsWith('/storage/')) return true;\n" +
+                    "  return false;\n" +
+                    "}\n" +
+                    "function guard(p) {\n" +
+                    "  if (isProtected(p)) {\n" +
+                    "    const err = new Error(`[Nuxora Security] Penghapusan '${p}' DIBLOKIR untuk melindungi penyimpanan Android!`);\n" +
+                    "    err.code = 'EACCES';\n" +
+                    "    throw err;\n" +
+                    "  }\n" +
+                    "}\n" +
+                    "for (const fn of ['unlink', 'unlinkSync', 'rm', 'rmSync', 'rmdir', 'rmdirSync', 'rename', 'renameSync', 'truncate', 'truncateSync']) {\n" +
+                    "  if (typeof fs[fn] === 'function') {\n" +
+                    "    const orig = fs[fn].bind(fs);\n" +
+                    "    fs[fn] = function(p, ...rest) { guard(p); return orig(p, ...rest); };\n" +
+                    "  }\n" +
+                    "}\n" +
+                    "if (fs.promises) {\n" +
+                    "  for (const fn of ['unlink', 'rm', 'rmdir', 'rename', 'truncate']) {\n" +
+                    "    if (typeof fs.promises[fn] === 'function') {\n" +
+                    "      const orig = fs.promises[fn].bind(fs.promises);\n" +
+                    "      fs.promises[fn] = async function(p, ...rest) { guard(p); return orig(p, ...rest); };\n" +
+                    "    }\n" +
+                    "  }\n" +
+                    "}\n";
+            writeFile(new File(nodeDir, "guard.js"), nodeGuard);
+
+            String nodeWrapper = "#!/bin/sh\n" +
+                    "# Nuxora Protected node wrapper\n" +
+                    "REAL_NODE=\"\"\n" +
+                    "for _n in \"/usr/bin/$(basename \"$0\")\" \"/bin/$(basename \"$0\")\" /usr/bin/node /usr/bin/nodejs; do\n" +
+                    "    if [ -x \"$_n\" ] && [ \"$_n\" != \"$0\" ]; then REAL_NODE=\"$_n\"; break; fi\n" +
+                    "done\n" +
+                    "[ -n \"$REAL_NODE\" ] || { echo \"Node.js tidak ditemukan.\" >&2; exit 127; }\n" +
+                    "exec \"$REAL_NODE\" --require /usr/local/lib/nuxora_node/guard.js \"$@\"\n";
+            if (new File(rootfsDir, "usr/bin/node").exists() || new File(rootfsDir, "bin/node").exists()) {
+                File f = new File(usrLocalBin, "node");
+                writeFile(f, nodeWrapper);
+                f.setExecutable(true, false);
+            }
+            if (new File(rootfsDir, "usr/bin/nodejs").exists() || new File(rootfsDir, "bin/nodejs").exists()) {
+                File f = new File(usrLocalBin, "nodejs");
+                writeFile(f, nodeWrapper);
+                f.setExecutable(true, false);
+            }
+
+            // 3. Perl guard (/usr/local/lib/nuxora_perl/NuxoraGuard.pm + /usr/local/bin/perl wrapper)
+            File perlDir = new File(rootfsDir, "usr/local/lib/nuxora_perl");
+            if (!perlDir.exists()) perlDir.mkdirs();
+            String perlGuard = "package NuxoraGuard;\n" +
+                    "use strict;\n" +
+                    "use Cwd qw(abs_path);\n" +
+                    "sub _is_allowed {\n" +
+                    "  my ($rel) = @_;\n" +
+                    "  return 0 if !$rel || $rel =~ m{(?:^|/)\\.\\.(?:/|$)};\n" +
+                    "  open my $fh, '<', '/etc/.nuxora_allowed_sdcard_paths' or return 0;\n" +
+                    "  while (my $line = <$fh>) {\n" +
+                    "    $line =~ s/^\\s+|\\s+$//g; $line =~ s{^/+|/+$}{}g;\n" +
+                    "    next unless length $line;\n" +
+                    "    return 1 if $rel eq $line || index($rel, \"$line/\") == 0;\n" +
+                    "  }\n" +
+                    "  return 0;\n" +
+                    "}\n" +
+                    "sub _is_protected {\n" +
+                    "  my ($p) = @_;\n" +
+                    "  return 0 unless defined $p && length $p;\n" +
+                    "  return 0 if -f '/etc/.nuxora_bypass_sdcard_delete';\n" +
+                    "  my $abs = eval { abs_path($p) } || $p;\n" +
+                    "  $abs =~ s{/+$}{}; $abs = '/' unless length $abs;\n" +
+                    "  return 1 if $abs =~ m{^(?:/|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/storage/self|/storage/self/primary|/root/sdcard|/home/[^/]+/sdcard)$};\n" +
+                    "  if ($abs =~ m{^(?:/sdcard|/mnt/sdcard|/storage/emulated/0|/storage/self/primary|/root/sdcard|/home/[^/]+/sdcard)/(.+)$}) {\n" +
+                    "    return !_is_allowed($1);\n" +
+                    "  }\n" +
+                    "  return 1 if $abs =~ m{^/storage/};\n" +
+                    "  return 0;\n" +
+                    "}\n" +
+                    "BEGIN {\n" +
+                    "  *CORE::GLOBAL::unlink = sub { my @ok; for my $f (@_) { if (_is_protected($f)) { warn \"[Nuxora Security] Penghapusan '$f' DIBLOKIR!\\n\"; } else { push @ok, $f; } } return @ok ? CORE::unlink(@ok) : 0; };\n" +
+                    "  *CORE::GLOBAL::rmdir  = sub { my ($d) = @_; if (_is_protected($d)) { warn \"[Nuxora Security] Penghapusan direktori '$d' DIBLOKIR!\\n\"; return 0; } return CORE::rmdir($d); };\n" +
+                    "  *CORE::GLOBAL::rename = sub { my ($s,$d) = @_; if (_is_protected($s) || _is_protected($d)) { warn \"[Nuxora Security] Pemindahan '$s' DIBLOKIR!\\n\"; return 0; } return CORE::rename($s,$d); };\n" +
+                    "}\n" +
+                    "1;\n";
+            writeFile(new File(perlDir, "NuxoraGuard.pm"), perlGuard);
+
+            if (new File(rootfsDir, "usr/bin/perl").exists() || new File(rootfsDir, "bin/perl").exists()) {
+                String perlWrapper = "#!/bin/sh\n" +
+                        "# Nuxora Protected perl wrapper\n" +
+                        "REAL_PERL=\"/usr/bin/perl\"\n" +
+                        "[ -x \"$REAL_PERL\" ] || REAL_PERL=\"/bin/perl\"\n" +
+                        "exec \"$REAL_PERL\" -I/usr/local/lib/nuxora_perl -MNuxoraGuard \"$@\"\n";
+                File f = new File(usrLocalBin, "perl");
+                writeFile(f, perlWrapper);
+                f.setExecutable(true, false);
+            }
+        } catch (Exception ignored) {}
     }
 
     private static String getBusyboxWrapperContent() {
@@ -911,9 +1294,12 @@ public class ScriptGenerator {
                     "    except Exception:\n" +
                     "        norm = p_str.rstrip('/')\n" +
                     "    try:\n" +
-                    "        abs_norm = os.path.abspath(norm).rstrip('/')\n" +
+                    "        abs_norm = os.path.realpath(norm).rstrip('/')\n" +
                     "    except Exception:\n" +
-                    "        abs_norm = norm\n" +
+                    "        try:\n" +
+                    "            abs_norm = os.path.abspath(norm).rstrip('/')\n" +
+                    "        except Exception:\n" +
+                    "            abs_norm = norm\n" +
                     "    if _is_bypass_active_and_track(abs_norm):\n" +
                     "        return False\n" +
                     "    if not norm or not abs_norm or norm == '/' or abs_norm == '/':\n" +
@@ -924,6 +1310,8 @@ public class ScriptGenerator {
                     "        '/storage',\n" +
                     "        '/storage/emulated',\n" +
                     "        '/storage/emulated/0',\n" +
+                    "        '/storage/self',\n" +
+                    "        '/storage/self/primary',\n" +
                     "        '/root/sdcard'\n" +
                     "    )\n" +
                     "    if norm in protected_prefixes or abs_norm in protected_prefixes:\n" +
@@ -933,7 +1321,7 @@ public class ScriptGenerator {
                     "        if len(parts) == 4 and parts[3] == 'sdcard':\n" +
                     "            return True\n" +
                     "    sd_rel = None\n" +
-                    "    for pfx in ('/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/root/sdcard/'):\n" +
+                    "    for pfx in ('/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/storage/self/primary/', '/root/sdcard/'):\n" +
                     "        if abs_norm.startswith(pfx):\n" +
                     "            sd_rel = abs_norm[len(pfx):]\n" +
                     "            break\n" +
@@ -943,6 +1331,8 @@ public class ScriptGenerator {
                     "            sd_rel = parts[4]\n" +
                     "    if sd_rel is not None:\n" +
                     "        return not _is_allowed_sdcard_subpath(sd_rel)\n" +
+                    "    if abs_norm.startswith('/storage/'):\n" +
+                    "        return True\n" +
                     "    return False\n" +
                     "\n" +
                     "_orig_unlink = os.unlink\n" +
@@ -983,10 +1373,33 @@ public class ScriptGenerator {
                     "if hasattr(os, 'replace'):\n" +
                     "    _orig_replace = os.replace\n" +
                     "    def _safe_replace(src, dst, *args, **kwargs):\n" +
-                    "        if _is_protected(src):\n" +
+                    "        if _is_protected(src) or _is_protected(dst):\n" +
                     "            raise PermissionError(f\"[Nuxora Security] Pemindahan/pengubahan nama '{src}' DIBLOKIR untuk melindungi penyimpanan Android!\")\n" +
                     "        return _orig_replace(src, dst, *args, **kwargs)\n" +
-                    "    os.replace = _safe_replace\n";
+                    "    os.replace = _safe_replace\n" +
+                    "if hasattr(os, 'truncate'):\n" +
+                    "    _orig_truncate = os.truncate\n" +
+                    "    def _safe_truncate(path, length):\n" +
+                    "        if _is_protected(path):\n" +
+                    "            raise PermissionError(f\"[Nuxora Security] Pemotongan file '{path}' DIBLOKIR untuk melindungi penyimpanan Android!\")\n" +
+                    "        return _orig_truncate(path, length)\n" +
+                    "    os.truncate = _safe_truncate\n" +
+                    "try:\n" +
+                    "    import pathlib\n" +
+                    "    _orig_p_unlink = pathlib.Path.unlink\n" +
+                    "    def _safe_p_unlink(self, *args, **kwargs):\n" +
+                    "        if _is_protected(str(self)):\n" +
+                    "            raise PermissionError(f\"[Nuxora Security] Penghapusan '{self}' DIBLOKIR untuk melindungi penyimpanan Android!\")\n" +
+                    "        return _orig_p_unlink(self, *args, **kwargs)\n" +
+                    "    pathlib.Path.unlink = _safe_p_unlink\n" +
+                    "    _orig_p_rmdir = pathlib.Path.rmdir\n" +
+                    "    def _safe_p_rmdir(self, *args, **kwargs):\n" +
+                    "        if _is_protected(str(self)):\n" +
+                    "            raise PermissionError(f\"[Nuxora Security] Penghapusan direktori '{self}' DIBLOKIR untuk melindungi penyimpanan Android!\")\n" +
+                    "        return _orig_p_rmdir(self, *args, **kwargs)\n" +
+                    "    pathlib.Path.rmdir = _safe_p_rmdir\n" +
+                    "except Exception:\n" +
+                    "    pass\n";
 
             writeFile(new File(pyDir, "sitecustomize.py"), pythonHook);
 
@@ -1048,15 +1461,21 @@ public class ScriptGenerator {
      */
     public static void setupStorageProtection(File rootfsDir) {
         try {
-            // Never wrap busybox itself: on Alpine and BusyBox distros, /bin/sh and /usr/bin/env
-            // are symlinks to /bin/busybox, so replacing busybox with a #!/bin/sh script breaks execution.
+            // Never replace /bin/busybox itself (breaks Alpine /bin/sh & /usr/bin/env),
+            // instead keep /bin/busybox intact and intercept via /usr/local/bin/busybox (first in PATH).
             restoreBusyboxIfWrapped(rootfsDir);
             setupBinaryWrapper(rootfsDir, "rm", getRmWrapperContent());
             setupBinaryWrapper(rootfsDir, "rmdir", getRmdirWrapperContent());
             setupBinaryWrapper(rootfsDir, "unlink", getUnlinkWrapperContent());
+            setupBinaryWrapper(rootfsDir, "mv", getMvWrapperContent());
             setupBinaryWrapper(rootfsDir, "find", getFindWrapperContent());
             setupBinaryWrapper(rootfsDir, "rsync", getRsyncWrapperContent());
+            setupBinaryWrapper(rootfsDir, "shred", getShredWrapperContent());
+            setupBinaryWrapper(rootfsDir, "truncate", getTruncateWrapperContent());
+            setupBinaryWrapper(rootfsDir, "dd", getDdWrapperContent());
+            setupSafeBusyboxLocalWrapper(rootfsDir);
             setupPythonProtection(rootfsDir);
+            setupRuntimeLanguageGuards(rootfsDir);
 
             // Ensure mount point directories exist
             new File(rootfsDir, "sdcard").mkdirs();
@@ -1612,6 +2031,24 @@ public class ScriptGenerator {
             sb.append("fi\n");
             sb.append("grep -F \"$ROOTFS/sdcard\" /proc/mounts >/dev/null 2>&1 || mount -o bind /storage/emulated/0 \"$ROOTFS/sdcard\" 2>/dev/null || mount -o bind /sdcard \"$ROOTFS/sdcard\" 2>/dev/null\n");
             sb.append("grep -F \"$ROOTFS/storage\" /proc/mounts >/dev/null 2>&1 || mount -o bind /storage \"$ROOTFS/storage\" 2>/dev/null\n");
+            if (!distro.isBypassSdcardProtection()) {
+                sb.append("# Kernel-level Read-Only enforcement on /sdcard & /storage (impossible to delete by any method)\n");
+                sb.append("mount -o remount,ro,bind \"$ROOTFS/sdcard\" 2>/dev/null || true\n");
+                sb.append("mount -o remount,ro,bind \"$ROOTFS/storage\" 2>/dev/null || true\n");
+                String allowedRaw = distro.getAllowedSdcardFolders();
+                if (allowedRaw != null && !allowedRaw.trim().isEmpty()) {
+                    for (String line : allowedRaw.split("\\r?\\n")) {
+                        String norm = normalizeAllowedSdcardRelativePath(line);
+                        if (!norm.isEmpty()) {
+                            String safeNorm = norm.replace("\"", "").replace("'", "").replace("$", "").replace("`", "");
+                            sb.append("if [ -d \"/storage/emulated/0/").append(safeNorm).append("\" ]; then\n");
+                            sb.append("    mount -o bind \"/storage/emulated/0/").append(safeNorm).append("\" \"$ROOTFS/sdcard/").append(safeNorm).append("\" 2>/dev/null || true\n");
+                            sb.append("    mount -o remount,rw,bind \"$ROOTFS/sdcard/").append(safeNorm).append("\" 2>/dev/null || true\n");
+                            sb.append("fi\n");
+                        }
+                    }
+                }
+            }
         } else {
             sb.append("rm -f \"$ROOTFS/root/sdcard\" 2>/dev/null\n");
             sb.append("if [ -n \"$LOGIN_HOME\" ] && [ \"$LOGIN_HOME\" != \"/root\" ]; then\n");

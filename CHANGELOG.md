@@ -1,5 +1,16 @@
 # Changelog Nuxora
 
+## v1.6.2
+### Perbaikan Keamanan Kritis (Anti-Bypass Hapus `/sdcard`)
+- **Resolusi Path Kanonis (Anti Symlink & Traversal `..`)**: Proteksi kini meresolve `readlink -f` / `realpath` pada target dan parent directory, sehingga trik `ln -s /sdcard/DCIM /tmp/x && rm /tmp/x/foto.jpg`, `rm /tmp/../sdcard/file`, serta `/storage/self/primary/...` & `/storage/*` seluruhnya ikut diblokir.
+- **Sembunyikan Binary Asli di Luar `PATH`**: Binary asli (`rm`, `rmdir`, `unlink`, `mv`, `find`, `rsync`, `shred`, `truncate`, `dd`) dipindahkan ke `/usr/lib/.nuxora_bin/` (dan memigrasikan `*.real` lama) agar tidak bisa dipanggil langsung lewat `/usr/bin/rm.real`.
+- **Perluasan Proteksi CLI & BusyBox**: Menambahkan wrapper untuk **`mv`**, **`shred`**, **`truncate`**, **`dd`**, **`find -exec/-execdir/-ok`**, serta wrapper aman `/usr/local/bin/busybox` (memblokir `busybox rm/rmdir/unlink/mv/find/shred/truncate/dd` tanpa merusak `/bin/sh` Alpine).
+- **Proteksi Runtime Bahasa Pemrograman**:
+  - **Python**: Menggunakan `os.path.realpath`, menambah hook `os.truncate` & `pathlib.Path.unlink/rmdir`, serta wrapper `python`/`python3` yang mencegah flag `-S`/`-I`/`-E` melewati `sitecustomize.py`.
+  - **Node.js**: Menambahkan preload guard `/usr/local/lib/nuxora_node/guard.js` yang memblokir `fs.unlink*`, `fs.rm*`, `fs.rmdir*`, `fs.rename*`, `fs.truncate*`, dan `fs.promises.*`.
+  - **Perl**: Menambahkan modul `NuxoraGuard.pm` yang memblokir `CORE::GLOBAL::unlink/rmdir/rename`.
+- **Kernel Read-Only Bind Mount (Mode Root / Chroot)**: Pada mode Chroot, `/sdcard` dan `/storage` kini di-mount **Read-Only (`remount,ro,bind`)** di level kernel Linux (mustahil dihapus dengan metode apa pun), dan hanya folder Whitelist yang di-mount Read-Write.
+
 ## v1.6.1
 ### Perbaikan & Peningkatan
 - **Bersihkan `/root/install-extras.sh` Otomatis**: File `install-extras.sh` di `/root/` kini hanya muncul apabila opsi *Pasang Paket Tambahan Otomatis* tidak diaktifkan saat instalasi (dan otomatis dihapus setelah paket tambahan selesai dipasang).

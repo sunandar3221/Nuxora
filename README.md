@@ -9,7 +9,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Architecture](https://img.shields.io/badge/Architecture-ARM64%20%7C%20ARMv7%20%7C%20x86__64-orange.svg)](https://github.com/sunandar3221/Nuxora)
 
-[**Download Signed APK (v1.6.1)**](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-signed.apk) • [**Changelog**](CHANGELOG.md) • [**Semua Rilis**](https://github.com/sunandar3221/Nuxora/releases)
+[**Download Signed APK (v1.6.2)**](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.2/Nuxora-v1.6.2-signed.apk) • [**Changelog**](CHANGELOG.md) • [**Semua Rilis**](https://github.com/sunandar3221/Nuxora/releases)
 
 ---
 
@@ -49,13 +49,13 @@ Nuxora dirilis secara terbuka di bawah lisensi **GNU General Public License v3 (
 
 ## 📥 Unduh & Instalasi
 
-Unduh rilis APK terbaru (**v1.6.1**) melalui GitHub Releases (lihat rincian perubahan di [CHANGELOG.md](CHANGELOG.md)):
+Unduh rilis APK terbaru (**v1.6.2**) melalui GitHub Releases (lihat rincian perubahan di [CHANGELOG.md](CHANGELOG.md)):
 
 | Berkas | Versi | Status | Lisensi | Tautan Unduh |
 | :--- | :--- | :--- | :--- | :--- |
-| **Nuxora-v1.6.1-signed.apk** | `1.6.1` | Signed (Rekomendasi, Siap Pasang) | GPLv3 | [Download Signed APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-signed.apk) |
-| **Nuxora-v1.6.1-debug.apk** | `1.6.1` | Debug | GPLv3 | [Download Debug APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-debug.apk) |
-| **Nuxora-v1.6.1-unsigned.apk** | `1.6.1` | Unsigned | GPLv3 | [Download Unsigned APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.1/Nuxora-v1.6.1-unsigned.apk) |
+| **Nuxora-v1.6.2-signed.apk** | `1.6.2` | Signed (Rekomendasi, Siap Pasang) | GPLv3 | [Download Signed APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.2/Nuxora-v1.6.2-signed.apk) |
+| **Nuxora-v1.6.2-debug.apk** | `1.6.2` | Debug | GPLv3 | [Download Debug APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.2/Nuxora-v1.6.2-debug.apk) |
+| **Nuxora-v1.6.2-unsigned.apk** | `1.6.2` | Unsigned | GPLv3 | [Download Unsigned APK](https://github.com/sunandar3221/Nuxora/releases/download/v1.6.2/Nuxora-v1.6.2-unsigned.apk) |
 
 ### Cara Pasang:
 1. Unduh file `.apk` di atas.
