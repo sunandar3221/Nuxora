@@ -738,10 +738,12 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
 
         for (InstalledDistro item : allDistros) {
             View view = inflater.inflate(R.layout.item_drawer_distro, llDrawerDistros, false);
+            ImageView imgIcon = view.findViewById(R.id.imgDrawerDistroIcon);
             TextView tvName = view.findViewById(R.id.tvDrawerDistroName);
             TextView tvDetails = view.findViewById(R.id.tvDrawerDistroDetails);
             MaterialButton btnOpen = view.findViewById(R.id.btnOpenDrawerDistro);
 
+            imgIcon.setImageResource(com.nuxora.app.data.repository.DistroRepository.getIconResForKey(item.getDistroKey()));
             tvName.setText(item.getName());
             tvDetails.setText(item.getExecutionMode().getDisplayName() + " • " + item.getDiskUsage());
 

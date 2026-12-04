@@ -1,5 +1,11 @@
 # Changelog Nuxora
 
+## v1.6.5
+### Tampilan & Katalog
+- **Logo Khusus untuk Seluruh 10 Distro di Katalog**: Menambahkan ikon vektor khas masing-masing distro (**Ubuntu**, **Debian**, **Kali Linux**, **Alpine Linux**, **Arch Linux**, **Fedora Linux**, **openSUSE Leap**, **Parrot OS**, **Void Linux**, dan **CentOS Stream**) menggantikan ikon centang generik.
+- **Tampil Konsisten di Semua Halaman**: Logo distro kini muncul di **Katalog Distro**, daftar **Distro Terpasang**, **Install Wizard**, serta **Drawer Terminal**.
+- **Ikon Baru untuk Custom Distro (`ic_distro_generic`)**: Mengganti ikon centang lama menjadi ikon terminal Linux (`>_`) untuk distro kustom/lokal.
+
 ## v1.6.4
 ### Perbaikan Minor
 - **Hilangkan Warning Linker Android (`unable to normalize "RIGIN"`)**: Menghapus flag `-Wl,-rpath,\$ORIGIN` yang sebelumnya terpotong oleh variabel `make` saat kompilasi PRoot (library `libtalloc.so.2` sudah dimuat lewat `LD_LIBRARY_PATH`), sehingga tampilan terminal saat dibuka kini 100% bersih tanpa warning linker.

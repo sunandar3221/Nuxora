@@ -51,6 +51,7 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
 
         holder.tvName.setText(item.getName());
         holder.tvPath.setText(item.getRootfsPath());
+        holder.imgIcon.setImageResource(com.nuxora.app.data.repository.DistroRepository.getIconResForKey(item.getDistroKey()));
 
         // Mode badge
         if (item.getExecutionMode() == ExecutionMode.ROOT) {
