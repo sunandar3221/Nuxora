@@ -1,5 +1,9 @@
 # Changelog Nuxora
 
+## v1.6.4
+### Perbaikan Minor
+- **Hilangkan Warning Linker Android (`unable to normalize "RIGIN"`)**: Menghapus flag `-Wl,-rpath,\$ORIGIN` yang sebelumnya terpotong oleh variabel `make` saat kompilasi PRoot (library `libtalloc.so.2` sudah dimuat lewat `LD_LIBRARY_PATH`), sehingga tampilan terminal saat dibuka kini 100% bersih tanpa warning linker.
+
 ## v1.6.3
 ### Proteksi Syscall-Level di Source Code PRoot (Anti-Bypass Total)
 - **Patch Langsung di Source Code PRoot (`nuxora_sdcard_guard.c`)**: Memodifikasi `termux/proot` (`src/syscall/enter.c`) dan mengompilasinya otomatis lewat GitHub Actions (Android NDK) untuk seluruh arsitektur (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`).

@@ -19,12 +19,12 @@ import java.util.concurrent.TimeUnit;
 
 public class PRootManager {
 
-    public static final String PROOT_BINARY_VERSION = "v1.6.3-nuxora-guard";
+    public static final String PROOT_BINARY_VERSION = "v1.6.4-nuxora-guard";
 
     private static final String[] PROOT_RELEASE_URL_BASES = new String[]{
             "https://github.com/sunandar3221/Nuxora/releases/latest/download/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.3/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.4.3/proot-"
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.4/proot-",
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.3/proot-"
     };
 
     private final Context context;
