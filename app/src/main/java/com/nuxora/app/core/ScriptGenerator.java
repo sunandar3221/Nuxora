@@ -1,6 +1,7 @@
 package com.nuxora.app.core;
 
 import com.nuxora.app.data.model.InstalledDistro;
+import com.nuxora.app.utils.DeviceUtils;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -11,6 +12,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 public class ScriptGenerator {
+
+    private static String shellSingleQuote(String s) {
+        return "'" + (s == null ? "" : s.replace("'", "'\"'\"'")) + "'";
+    }
+
+    private static String sanitizeUsername(String u) {
+        if (u == null) return "root";
+        String cleaned = u.trim().replaceAll("[^a-zA-Z0-9_.-]", "");
+        return cleaned.isEmpty() ? "root" : cleaned;
+    }
 
     /**
      * Fix DNS in rootfs /etc/resolv.conf
@@ -165,11 +176,11 @@ public class ScriptGenerator {
                     for (File f : pamFiles) {
                         if (f.isFile()) {
                             try {
-                                String content = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                                String content = DeviceUtils.readFileUtf8(f);
                                 if (content.contains("pam_loginuid.so") && !content.contains("# session required pam_loginuid.so")) {
                                     content = content.replace("session required pam_loginuid.so", "# session required pam_loginuid.so")
                                                      .replace("session\trequired\tpam_loginuid.so", "# session\trequired\tpam_loginuid.so");
-                                    java.nio.file.Files.write(f.toPath(), content.getBytes(StandardCharsets.UTF_8));
+                                    DeviceUtils.writeFileUtf8(f, content);
                                 }
                             } catch (Exception ignored) {}
                         }
@@ -228,7 +239,7 @@ public class ScriptGenerator {
             // Also safeguard /usr/bin/sudo if it exists
             File usrBinSudo = new File(rootfsDir, "usr/bin/sudo");
             File usrBinSudoReal = new File(rootfsDir, "usr/bin/sudo.real");
-            if (usrBinSudo.exists() && !java.nio.file.Files.isSymbolicLink(usrBinSudo.toPath()) && !usrBinSudoReal.exists()) {
+            if (usrBinSudo.exists() && !DeviceUtils.isSymbolicLink(usrBinSudo) && !usrBinSudoReal.exists()) {
                 usrBinSudo.renameTo(usrBinSudoReal);
                 try (FileOutputStream fos = new FileOutputStream(usrBinSudo)) {
                     fos.write(content.getBytes(StandardCharsets.UTF_8));
@@ -427,16 +438,23 @@ public class ScriptGenerator {
                     }
                 }
 
-                if (!target.exists() && !java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                if (!target.exists() && !DeviceUtils.isSymbolicLink(target)) {
                     continue;
                 }
 
-                if (java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                if (DeviceUtils.isSymbolicLink(target)) {
                     try {
-                        java.nio.file.Path realPath = target.toPath().toRealPath();
-                        String realName = realPath.getFileName().toString();
-                        if (realName.equals(binaryName)) {
-                            File resolvedFile = realPath.toFile();
+                        String linkTarget = DeviceUtils.readSymbolicLink(target);
+                        File resolvedFile = null;
+                        if (linkTarget != null && !linkTarget.isEmpty()) {
+                            if (linkTarget.startsWith("/")) {
+                                resolvedFile = new File(rootfsDir, linkTarget.substring(1));
+                            } else {
+                                resolvedFile = new File(target.getParentFile(), linkTarget);
+                            }
+                        }
+                        if (resolvedFile != null && resolvedFile.getName().equals(binaryName)
+                                && resolvedFile.getCanonicalPath().startsWith(rootfsDir.getCanonicalPath() + File.separator)) {
                             if (!hiddenReal.exists() && !isNuxoraWrapperFile(resolvedFile)) {
                                 resolvedFile.renameTo(hiddenReal);
                                 hiddenReal.setExecutable(true, false);
@@ -726,6 +744,10 @@ public class ScriptGenerator {
                 "    exec $REAL_RM\n" +
                 "fi\n" +
                 "\n" +
+                "if [ \"$has_blocked\" -eq 1 ]; then\n" +
+                "    $REAL_RM \"$@\"\n" +
+                "    exit 1\n" +
+                "fi\n" +
                 "exec $REAL_RM \"$@\"\n";
     }
 
@@ -1106,14 +1128,14 @@ public class ScriptGenerator {
                     "for (const fn of ['unlink', 'unlinkSync', 'rm', 'rmSync', 'rmdir', 'rmdirSync', 'rename', 'renameSync', 'truncate', 'truncateSync']) {\n" +
                     "  if (typeof fs[fn] === 'function') {\n" +
                     "    const orig = fs[fn].bind(fs);\n" +
-                    "    fs[fn] = function(p, ...rest) { guard(p); return orig(p, ...rest); };\n" +
+                    "    fs[fn] = function(p, ...rest) { guard(p); if (fn === 'rename' || fn === 'renameSync') guard(rest[0]); return orig(p, ...rest); };\n" +
                     "  }\n" +
                     "}\n" +
                     "if (fs.promises) {\n" +
                     "  for (const fn of ['unlink', 'rm', 'rmdir', 'rename', 'truncate']) {\n" +
                     "    if (typeof fs.promises[fn] === 'function') {\n" +
                     "      const orig = fs.promises[fn].bind(fs.promises);\n" +
-                    "      fs.promises[fn] = async function(p, ...rest) { guard(p); return orig(p, ...rest); };\n" +
+                    "      fs.promises[fn] = async function(p, ...rest) { guard(p); if (fn === 'rename') guard(rest[0]); return orig(p, ...rest); };\n" +
                     "    }\n" +
                     "  }\n" +
                     "}\n";
@@ -1155,12 +1177,30 @@ public class ScriptGenerator {
                     "  }\n" +
                     "  return 0;\n" +
                     "}\n" +
+                    "sub _bypass_active {\n" +
+                    "  my ($abs) = @_;\n" +
+                    "  my $flag = '/etc/.nuxora_bypass_sdcard_delete';\n" +
+                    "  my $ts = '/etc/.nuxora_bypass_last_activity';\n" +
+                    "  return 0 unless -f $flag;\n" +
+                    "  my $now = time();\n" +
+                    "  my $last = 0;\n" +
+                    "  if (open my $fh, '<', $ts) { my $l = <$fh>; close $fh; $last = int($l) if defined $l && $l =~ /^\\s*(\\d+)/; }\n" +
+                    "  if ($last > 0 && ($now - $last) >= 259200) {\n" +
+                    "    CORE::unlink($flag, $ts);\n" +
+                    "    warn \"[Nuxora Security] Bypass hapus /sdcard telah KEDALUWARSA (3 hari idle). Perlindungan aktif kembali!\\n\";\n" +
+                    "    return 0;\n" +
+                    "  }\n" +
+                    "  if ($abs =~ m{^/(?:sdcard|mnt/sdcard|storage|root/sdcard|home/[^/]+/sdcard)(?:/|$)} || $last == 0) {\n" +
+                    "    if (open my $wf, '>', $ts) { print $wf \"$now\\n\"; close $wf; }\n" +
+                    "  }\n" +
+                    "  return 1;\n" +
+                    "}\n" +
                     "sub _is_protected {\n" +
                     "  my ($p) = @_;\n" +
                     "  return 0 unless defined $p && length $p;\n" +
-                    "  return 0 if -f '/etc/.nuxora_bypass_sdcard_delete';\n" +
                     "  my $abs = eval { abs_path($p) } || $p;\n" +
                     "  $abs =~ s{/+$}{}; $abs = '/' unless length $abs;\n" +
+                    "  return 0 if _bypass_active($abs);\n" +
                     "  return 1 if $abs =~ m{^(?:/|/sdcard|/mnt/sdcard|/storage|/storage/emulated|/storage/emulated/0|/storage/self|/storage/self/primary|/root/sdcard|/home/[^/]+/sdcard)$};\n" +
                     "  if ($abs =~ m{^(?:/sdcard|/mnt/sdcard|/storage/emulated/0|/storage/self/primary|/root/sdcard|/home/[^/]+/sdcard)/(.+)$}) {\n" +
                     "    return !_is_allowed($1);\n" +
@@ -1249,7 +1289,8 @@ public class ScriptGenerator {
                     "            pass\n" +
                     "        sys.stderr.write('[Nuxora Security] Bypass hapus /sdcard telah KEDALUWARSA (3 hari tanpa aktivitas hapus /sdcard). Perlindungan aktif kembali!\\n')\n" +
                     "        return False\n" +
-                    "    is_sd = abs_norm in ('/sdcard', '/mnt/sdcard', '/storage/emulated/0', '/root/sdcard') or abs_norm.startswith(('/sdcard/', '/mnt/sdcard/', '/storage/emulated/0/', '/root/sdcard/'))\n" +
+                    "    is_home_sd = abs_norm.startswith('/home/') and ('sdcard' in abs_norm.split('/')[3:4])\n" +
+                    "    is_sd = is_home_sd or abs_norm in ('/sdcard', '/mnt/sdcard', '/storage', '/storage/emulated/0', '/storage/self/primary', '/root/sdcard') or abs_norm.startswith(('/sdcard/', '/mnt/sdcard/', '/storage/', '/storage/emulated/0/', '/storage/self/primary/', '/root/sdcard/'))\n" +
                     "    if is_sd or last_ts == 0:\n" +
                     "        try:\n" +
                     "            with open(_BYPASS_TS, 'w', encoding='utf-8') as f:\n" +
@@ -1365,7 +1406,7 @@ public class ScriptGenerator {
                     "\n" +
                     "_orig_rename = os.rename\n" +
                     "def _safe_rename(src, dst, *args, **kwargs):\n" +
-                    "    if _is_protected(src):\n" +
+                    "    if _is_protected(src) or _is_protected(dst):\n" +
                     "        raise PermissionError(f\"[Nuxora Security] Pemindahan/pengubahan nama '{src}' DIBLOKIR untuk melindungi penyimpanan Android!\")\n" +
                     "    return _orig_rename(src, dst, *args, **kwargs)\n" +
                     "\n" +
@@ -1445,7 +1486,7 @@ public class ScriptGenerator {
             for (File target : targets) {
                 File realFile = new File(target.getParentFile(), "busybox.real");
                 if (realFile.exists()) {
-                    if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                    if (target.exists() || DeviceUtils.isSymbolicLink(target)) {
                         target.delete();
                     }
                     realFile.renameTo(target);
@@ -1538,15 +1579,14 @@ public class ScriptGenerator {
         String content = "#!/bin/sh\n" +
                 "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH\n" +
                 "echo \"[Nuxora] Memeriksa koneksi & memasang paket penting (extras)...\"\n" +
+                "INSTALL_OK=0\n" +
                 "if command -v apk >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Alpine Linux (APK)...\"\n" +
-                "    apk update\n" +
-                "    apk add --no-cache --no-chown bash nano curl wget ca-certificates sudo || apk add --no-cache bash nano curl wget ca-certificates sudo || true\n" +
+                "    apk update && (apk add --no-cache --no-chown bash nano curl wget ca-certificates sudo || apk add --no-cache bash nano curl wget ca-certificates sudo) && INSTALL_OK=1\n" +
                 "elif command -v apt-get >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Debian/Ubuntu/Kali/Parrot (APT)...\"\n" +
                 "    export DEBIAN_FRONTEND=noninteractive\n" +
-                "    apt-get update -y || true\n" +
-                "    apt-get install -y --no-install-recommends -o Dpkg::Options::=\"--force-unsafe-io\" -o Dpkg::Options::=\"--force-bad-path\" nano curl wget sudo ca-certificates || true\n" +
+                "    apt-get update -y && apt-get install -y --no-install-recommends -o Dpkg::Options::=\"--force-unsafe-io\" -o Dpkg::Options::=\"--force-bad-path\" nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "elif command -v pacman >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Arch Linux (Pacman)...\"\n" +
                 "    if [ ! -d /etc/pacman.d/gnupg/private-keys-v1.d ]; then\n" +
@@ -1554,28 +1594,34 @@ public class ScriptGenerator {
                 "        pacman-key --init 2>/dev/null || true\n" +
                 "        pacman-key --populate 2>/dev/null || true\n" +
                 "    fi\n" +
-                "    pacman -Sy --noconfirm --needed nano curl wget sudo ca-certificates || true\n" +
+                "    pacman -Sy --noconfirm --needed nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "elif command -v zypper >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi openSUSE (Zypper)...\"\n" +
                 "    zypper --non-interactive --gpg-auto-import-keys refresh || true\n" +
-                "    zypper --non-interactive --gpg-auto-import-keys install -y --no-recommends nano curl wget sudo ca-certificates-mozilla || zypper --non-interactive --gpg-auto-import-keys install -y --no-recommends nano curl wget sudo ca-certificates || true\n" +
+                "    (zypper --non-interactive --gpg-auto-import-keys install -y --no-recommends nano curl wget sudo ca-certificates-mozilla || zypper --non-interactive --gpg-auto-import-keys install -y --no-recommends nano curl wget sudo ca-certificates) && INSTALL_OK=1\n" +
                 "elif command -v xbps-install >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Void Linux (XBPS)...\"\n" +
                 "    xbps-install -Sy -y xbps || true\n" +
-                "    xbps-install -y nano curl wget sudo ca-certificates || true\n" +
+                "    xbps-install -y nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "elif command -v dnf >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Fedora/CentOS Stream (DNF)...\"\n" +
-                "    dnf install -y --setopt=install_weak_deps=False nano curl wget sudo ca-certificates || true\n" +
+                "    dnf install -y --setopt=install_weak_deps=False nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "elif command -v microdnf >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi Minimal Fedora/CentOS (microdnf)...\"\n" +
-                "    microdnf install -y nano curl wget sudo ca-certificates || true\n" +
+                "    microdnf install -y nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "elif command -v yum >/dev/null 2>&1; then\n" +
                 "    echo \"[Nuxora] Terdeteksi CentOS/RHEL (YUM)...\"\n" +
-                "    yum install -y nano curl wget sudo ca-certificates || true\n" +
+                "    yum install -y nano curl wget sudo ca-certificates && INSTALL_OK=1\n" +
                 "fi\n" +
-                "echo \"[Nuxora] Paket penting (nano, curl, bash, sudo) selesai disiapkan!\"\n" +
-                "touch /etc/.nuxora_extras_installed 2>/dev/null || true\n" +
-                "rm -f /root/install-extras.sh 2>/dev/null || true\n";
+                "if [ \"$INSTALL_OK\" -eq 1 ]; then\n" +
+                "    echo \"[Nuxora] Paket penting (nano, curl, bash, sudo) selesai disiapkan!\"\n" +
+                "    touch /etc/.nuxora_extras_installed 2>/dev/null || true\n" +
+                "    rm -f /root/install-extras.sh 2>/dev/null || true\n" +
+                "    exit 0\n" +
+                "else\n" +
+                "    echo \"[Nuxora] Gagal memasang paket penting. Periksa koneksi internet lalu jalankan ulang ~/install-extras.sh\" >&2\n" +
+                "    exit 1\n" +
+                "fi\n";
 
         try (FileOutputStream fos = new FileOutputStream(extrasScript)) {
             fos.write(content.getBytes(StandardCharsets.UTF_8));
@@ -1608,8 +1654,10 @@ public class ScriptGenerator {
         }
 
         // Only create /root/install-extras.sh if extras have NOT been installed yet
+        File rootDir = new File(rootfsDir, "root");
+        if (!rootDir.exists()) rootDir.mkdirs();
         File extrasMarker = new File(rootfsDir, "etc/.nuxora_extras_installed");
-        File rootExtras = new File(rootfsDir, "root/install-extras.sh");
+        File rootExtras = new File(rootDir, "install-extras.sh");
         if (extrasMarker.exists()) {
             if (rootExtras.exists()) {
                 rootExtras.delete();
@@ -1715,14 +1763,11 @@ public class ScriptGenerator {
         File rootSdcard = new File(rootDir, "sdcard");
         if (mountSdcard) {
             try {
-                if (rootSdcard.exists() || java.nio.file.Files.isSymbolicLink(rootSdcard.toPath())) {
-                    rootSdcard.delete();
-                }
-                java.nio.file.Files.createSymbolicLink(rootSdcard.toPath(), java.nio.file.Paths.get("/sdcard"));
+                DeviceUtils.createSymbolicLink(rootSdcard, "/sdcard");
             } catch (Exception ignored) {}
         } else {
             try {
-                if (rootSdcard.exists() || java.nio.file.Files.isSymbolicLink(rootSdcard.toPath())) {
+                if (rootSdcard.exists() || DeviceUtils.isSymbolicLink(rootSdcard)) {
                     rootSdcard.delete();
                 }
             } catch (Exception ignored) {}
@@ -1737,11 +1782,10 @@ public class ScriptGenerator {
                     if (uDir.isDirectory()) {
                         File uSdcard = new File(uDir, "sdcard");
                         try {
-                            if (uSdcard.exists() || java.nio.file.Files.isSymbolicLink(uSdcard.toPath())) {
-                                uSdcard.delete();
-                            }
                             if (mountSdcard) {
-                                java.nio.file.Files.createSymbolicLink(uSdcard.toPath(), java.nio.file.Paths.get("/sdcard"));
+                                DeviceUtils.createSymbolicLink(uSdcard, "/sdcard");
+                            } else if (uSdcard.exists() || DeviceUtils.isSymbolicLink(uSdcard)) {
+                                uSdcard.delete();
                             }
                         } catch (Exception ignored) {}
                     }
@@ -1803,10 +1847,7 @@ public class ScriptGenerator {
         sb.append("    TARGET_SHELL=\"/usr/bin/sh\"\n");
         sb.append("fi\n");
 
-        String defaultUser = distro.getDefaultUser();
-        if (defaultUser == null || defaultUser.trim().isEmpty()) {
-            defaultUser = "root";
-        }
+        String defaultUser = sanitizeUsername(distro.getDefaultUser());
 
         sb.append("DEFAULT_USER=\"").append(defaultUser).append("\"\n");
         sb.append("LOGIN_USER=\"root\"\n");
@@ -1865,7 +1906,6 @@ public class ScriptGenerator {
             sb.append("elif [ -d \"/storage/self/primary\" ]; then\n");
             sb.append("    STORAGE_BINDS=\"$STORAGE_BINDS -b /storage/self/primary:/sdcard -b /storage/self/primary:/mnt/sdcard\"\n");
             sb.append("fi\n");
-            sb.append("[ -d \"/sdcard\" ] && STORAGE_BINDS=\"$STORAGE_BINDS -b /sdcard\"\n");
         }
 
         sb.append("ENV_BIN=\"\"\n");
@@ -1994,10 +2034,7 @@ public class ScriptGenerator {
         sb.append("    TARGET_SHELL=\"/usr/bin/sh\"\n");
         sb.append("fi\n");
 
-        String chrootUser = distro.getDefaultUser();
-        if (chrootUser == null || chrootUser.trim().isEmpty()) {
-            chrootUser = "root";
-        }
+        String chrootUser = sanitizeUsername(distro.getDefaultUser());
 
         sb.append("DEFAULT_USER=\"").append(chrootUser).append("\"\n");
         sb.append("LOGIN_USER=\"root\"\n");
@@ -2056,17 +2093,33 @@ public class ScriptGenerator {
             sb.append("fi\n");
         }
 
-        sb.append("chroot \"$ROOTFS\" /usr/bin/env -i \\\n");
-        sb.append("  HOME=\"$LOGIN_HOME\" \\\n");
-        sb.append("  USER=\"$LOGIN_USER\" \\\n");
-        sb.append("  LOGNAME=\"$LOGIN_USER\" \\\n");
-        sb.append("  SHELL=\"$TARGET_SHELL\" \\\n");
-        sb.append("  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
-        sb.append("  PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
-        sb.append("  TERM=xterm-256color \\\n");
-        sb.append("  LANG=C.UTF-8 \\\n");
-        sb.append("  \"$TARGET_SHELL\" -l\n");
+        sb.append("ENV_BIN=\"\"\n");
+        sb.append("if [ -e \"$ROOTFS/usr/bin/env\" ] || [ -L \"$ROOTFS/usr/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/usr/bin/env\"\n");
+        sb.append("elif [ -e \"$ROOTFS/bin/env\" ] || [ -L \"$ROOTFS/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/bin/env\"\n");
+        sb.append("fi\n");
+        sb.append("if [ -n \"$ENV_BIN\" ]; then\n");
+        sb.append("    chroot \"$ROOTFS\" \"$ENV_BIN\" -i \\\n");
+        sb.append("      HOME=\"$LOGIN_HOME\" \\\n");
+        sb.append("      USER=\"$LOGIN_USER\" \\\n");
+        sb.append("      LOGNAME=\"$LOGIN_USER\" \\\n");
+        sb.append("      SHELL=\"$TARGET_SHELL\" \\\n");
+        sb.append("      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
+        sb.append("      PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
+        sb.append("      TERM=xterm-256color \\\n");
+        sb.append("      LANG=C.UTF-8 \\\n");
+        sb.append("      \"$TARGET_SHELL\" -l\n");
+        sb.append("else\n");
+        sb.append("    HOME=\"$LOGIN_HOME\" USER=\"$LOGIN_USER\" LOGNAME=\"$LOGIN_USER\" SHELL=\"$TARGET_SHELL\" \\\n");
+        sb.append("    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
+        sb.append("    PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8 \\\n");
+        sb.append("    chroot \"$ROOTFS\" \"$TARGET_SHELL\" -l\n");
+        sb.append("fi\n");
         sb.append("EXIT_CODE=$?\n");
+        sb.append("for _mp in $(awk -v p=\"$ROOTFS/sdcard/\" 'index($2, p) == 1 { print $2 }' /proc/mounts 2>/dev/null | sort -r); do\n");
+        sb.append("    umount -l \"$_mp\" 2>/dev/null\n");
+        sb.append("done\n");
         sb.append("umount -l \"$ROOTFS/storage\" 2>/dev/null\n");
         sb.append("umount -l \"$ROOTFS/sdcard\" 2>/dev/null\n");
         sb.append("umount -l \"$ROOTFS/dev/pts\" 2>/dev/null\n");
@@ -2093,6 +2146,9 @@ public class ScriptGenerator {
         StringBuilder sb = new StringBuilder();
         sb.append("#!/system/bin/sh\n");
         sb.append("ROOTFS=\"").append(rootfsDir.getAbsolutePath()).append("\"\n");
+        sb.append("for _mp in $(awk -v p=\"$ROOTFS/sdcard/\" 'index($2, p) == 1 { print $2 }' /proc/mounts 2>/dev/null | sort -r); do\n");
+        sb.append("    umount -l \"$_mp\" 2>/dev/null\n");
+        sb.append("done\n");
         sb.append("umount -l \"$ROOTFS/storage\" 2>/dev/null\n");
         sb.append("umount -l \"$ROOTFS/sdcard\" 2>/dev/null\n");
         sb.append("umount -l \"$ROOTFS/dev/pts\" 2>/dev/null\n");
@@ -2271,7 +2327,17 @@ public class ScriptGenerator {
         sb.append("    TARGET_SHELL=\"/usr/bin/sh\"\n");
         sb.append("fi\n");
 
-        sb.append("chroot \"$ROOTFS\" /usr/bin/env -i HOME=/root USER=root LOGNAME=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8 \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("ENV_BIN=\"\"\n");
+        sb.append("if [ -e \"$ROOTFS/usr/bin/env\" ] || [ -L \"$ROOTFS/usr/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/usr/bin/env\"\n");
+        sb.append("elif [ -e \"$ROOTFS/bin/env\" ] || [ -L \"$ROOTFS/bin/env\" ]; then\n");
+        sb.append("    ENV_BIN=\"/bin/env\"\n");
+        sb.append("fi\n");
+        sb.append("if [ -n \"$ENV_BIN\" ]; then\n");
+        sb.append("    chroot \"$ROOTFS\" \"$ENV_BIN\" -i HOME=/root USER=root LOGNAME=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8 \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("else\n");
+        sb.append("    HOME=/root USER=root LOGNAME=root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8 chroot \"$ROOTFS\" \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
+        sb.append("fi\n");
         sb.append("EXIT_CODE=$?\n");
         sb.append("umount -l \"$ROOTFS/dev/pts\" 2>/dev/null\n");
         sb.append("umount -l \"$ROOTFS/dev\" 2>/dev/null\n");
@@ -2301,9 +2367,9 @@ public class ScriptGenerator {
         StringBuilder sb = new StringBuilder();
         sb.append("#!/bin/sh\n");
         sb.append("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH\n");
-        sb.append("USERNAME=\"").append(username.replace("\"", "\\\"")).append("\"\n");
-        sb.append("PASSWORD=\"").append(password != null ? password.replace("\"", "\\\"") : "").append("\"\n");
-        sb.append("GROUPS=\"").append(groups != null ? groups.replace("\"", "\\\"") : "").append("\"\n");
+        sb.append("USERNAME=").append(shellSingleQuote(sanitizeUsername(username))).append("\n");
+        sb.append("PASSWORD=").append(shellSingleQuote(password != null ? password : "")).append("\n");
+        sb.append("GROUPS=").append(shellSingleQuote(groups != null ? groups : "")).append("\n");
         sb.append("\n");
         sb.append("echo \"[Nuxora] Menyiapkan pengguna Linux: $USERNAME...\"\n");
         sb.append("TARGET_SHELL=\"/bin/sh\"\n");

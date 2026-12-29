@@ -446,17 +446,20 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         tvBypassExpiry.setTypeface(null, Typeface.BOLD);
         tvBypassExpiry.setTextColor(Color.parseColor("#991B1B"));
         tvBypassExpiry.setPadding(0, (int) (4 * density), 0, 0);
-        if (distro.isBypassSdcardProtection()) {
-            long lastAct = distro.getBypassLastActivityAt() > 0 ? distro.getBypassLastActivityAt() : System.currentTimeMillis();
-            long remainingMs = Math.max(0L, ScriptGenerator.BYPASS_EXPIRE_MILLIS - (System.currentTimeMillis() - lastAct));
-            long remHours = remainingMs / (60L * 60L * 1000L);
-            long remDays = remHours / 24L;
-            long remH = remHours % 24L;
-            tvBypassExpiry.setText("Status: AKTIF • Otomatis nonaktif dalam " + remDays + " hari " + remH + " jam jika idle.");
-            tvBypassExpiry.setVisibility(View.VISIBLE);
-        } else {
-            tvBypassExpiry.setVisibility(View.GONE);
-        }
+        final Runnable refreshBypassExpiry = () -> {
+            if (distro.isBypassSdcardProtection()) {
+                long lastAct = distro.getBypassLastActivityAt() > 0 ? distro.getBypassLastActivityAt() : System.currentTimeMillis();
+                long remainingMs = Math.max(0L, ScriptGenerator.BYPASS_EXPIRE_MILLIS - (System.currentTimeMillis() - lastAct));
+                long remHours = remainingMs / (60L * 60L * 1000L);
+                long remDays = remHours / 24L;
+                long remH = remHours % 24L;
+                tvBypassExpiry.setText("Status: AKTIF • Otomatis nonaktif dalam " + remDays + " hari " + remH + " jam jika idle.");
+                tvBypassExpiry.setVisibility(View.VISIBLE);
+            } else {
+                tvBypassExpiry.setVisibility(View.GONE);
+            }
+        };
+        refreshBypassExpiry.run();
         bypassTextCol.addView(tvBypassExpiry);
 
         final MaterialSwitch switchBypass = new MaterialSwitch(ctx);
@@ -466,15 +469,17 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         switchBypass.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (programmaticChange[0]) return;
             if (isChecked) {
-                // Revert immediately until user passes all 3 danger warnings + 5s countdowns
+                // Revert immediately until user passes all 3 danger warnings + 15s countdowns
                 programmaticChange[0] = true;
                 switchBypass.setChecked(false);
                 programmaticChange[0] = false;
-                showBypassWarningStep1(distro, switchBypass, programmaticChange);
+                showBypassWarningStep1(distro, switchBypass, programmaticChange, refreshBypassExpiry);
             } else {
                 distro.setBypassSdcardProtection(false);
-                dbHelper.updateBypassSdcardProtection(distro.getId(), false);
+                distro.setBypassLastActivityAt(0L);
+                dbHelper.updateBypassSdcardProtection(distro.getId(), false, 0L);
                 ScriptGenerator.setSdcardDeleteBypass(new File(distro.getRootfsPath()), false);
+                refreshBypassExpiry.run();
                 adapter.notifyDataSetChanged();
                 Toast.makeText(ctx, "Perlindungan hapus /sdcard diaktifkan kembali.", Toast.LENGTH_SHORT).show();
             }
@@ -537,15 +542,18 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         }
 
         File[] children = currentDir.listFiles();
-        List<File> subDirs = new ArrayList<>();
-        if (children != null) {
-            for (File f : children) {
-                if (f.isDirectory() && !f.getName().startsWith(".")) {
-                    subDirs.add(f);
-                }
-            }
-            subDirs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        if (children == null) {
+            Toast.makeText(ctx, "Tidak dapat membaca /sdcard. Pastikan izin penyimpanan sudah diberikan atau gunakan '+ Path Manual'.", Toast.LENGTH_LONG).show();
+            showAddManualSdcardFolderDialog(distro, onUpdated);
+            return;
         }
+        List<File> subDirs = new ArrayList<>();
+        for (File f : children) {
+            if (f.isDirectory() && !f.getName().startsWith(".")) {
+                subDirs.add(f);
+            }
+        }
+        subDirs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
 
         List<String> labels = new ArrayList<>();
         final boolean hasParent = relativeSubPath != null && !relativeSubPath.isEmpty();
@@ -799,7 +807,7 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         });
     }
 
-    private void showBypassWarningStep1(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
+    private void showBypassWarningStep1(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange, Runnable refreshBypassExpiry) {
         Context ctx = requireContext();
         LinearLayout content = new LinearLayout(ctx);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -820,14 +828,14 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batal (Tetap Aman)", null)
-                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange))
+                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep2(distro, switchBypass, programmaticChange, refreshBypassExpiry))
                 .create();
 
         attachBypassCountdown(dialog, "Lanjutkan (1/3)", null);
         dialog.show();
     }
 
-    private void showBypassWarningStep2(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
+    private void showBypassWarningStep2(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange, Runnable refreshBypassExpiry) {
         Context ctx = requireContext();
         LinearLayout content = new LinearLayout(ctx);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -850,14 +858,14 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 .setView(wrapInScrollableWarningView(ctx, content))
                 .setCancelable(true)
                 .setNegativeButton("Batalkan & Jaga Data", null)
-                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange))
+                .setPositiveButton("Tunggu 15 detik…", (d, w) -> showBypassWarningStep3(distro, switchBypass, programmaticChange, refreshBypassExpiry))
                 .create();
 
         attachBypassCountdown(dialog, "Saya Mengerti, Lanjut (2/3)", null);
         dialog.show();
     }
 
-    private void showBypassWarningStep3(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange) {
+    private void showBypassWarningStep3(InstalledDistro distro, MaterialSwitch switchBypass, boolean[] programmaticChange, Runnable refreshBypassExpiry) {
         Context ctx = requireContext();
         float density = ctx.getResources().getDisplayMetrics().density;
 
@@ -898,6 +906,9 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                     programmaticChange[0] = true;
                     switchBypass.setChecked(true);
                     programmaticChange[0] = false;
+                    if (refreshBypassExpiry != null) {
+                        refreshBypassExpiry.run();
+                    }
                     adapter.notifyDataSetChanged();
                     Toast.makeText(ctx, "PERINGATAN: Bypass total hapus /sdcard AKTIF (expired otomatis 3 hari jika tidak dipakai)!", Toast.LENGTH_LONG).show();
                 })
@@ -919,12 +930,17 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                         dbHelper.updateRunningStatus(distro.getId(), false);
                         LinuxService.stopTerminal(appCtx);
                     }
-                    // Unmount chroot (if ROOT) then delete rootfs safely without following symlinks
+                    // Unmount chroot (if ROOT) then delete rootfs and launch scripts safely without following symlinks
                     new Thread(() -> {
                         if (distro.getExecutionMode() == ExecutionMode.ROOT) {
                             new ChrootManager(appCtx).stopChroot(distro);
                         }
-                        deleteRecursive(new File(distro.getRootfsPath()));
+                        com.nuxora.app.utils.DeviceUtils.deleteRecursive(new File(distro.getRootfsPath()));
+                        File binDir = new File(appCtx.getFilesDir(), "bin");
+                        File startProot = new File(binDir, "start_" + distro.getId() + ".sh");
+                        if (startProot.exists()) startProot.delete();
+                        File startRoot = new File(binDir, "start_root_" + distro.getId() + ".sh");
+                        if (startRoot.exists()) startRoot.delete();
                     }).start();
 
                     dbHelper.deleteDistro(distro.getId());
@@ -933,26 +949,5 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                 })
                 .setNegativeButton("Batal", null)
                 .show();
-    }
-
-    private void deleteRecursive(File fileOrDirectory) {
-        if (fileOrDirectory == null) return;
-        // CRITICAL: Never follow symbolic links (e.g., /root/sdcard -> /sdcard) to avoid deleting Android storage
-        try {
-            if (java.nio.file.Files.isSymbolicLink(fileOrDirectory.toPath())) {
-                fileOrDirectory.delete();
-                return;
-            }
-        } catch (Exception ignored) {}
-
-        if (fileOrDirectory.isDirectory()) {
-            File[] files = fileOrDirectory.listFiles();
-            if (files != null) {
-                for (File child : files) {
-                    deleteRecursive(child);
-                }
-            }
-        }
-        fileOrDirectory.delete();
     }
 }

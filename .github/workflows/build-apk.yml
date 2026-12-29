@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -58,7 +62,15 @@ jobs:
         run: ./gradlew assembleDebug assembleRelease
 
       - name: Prepare & Sign Release APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          trap 'rm -f release.keystore' EXIT
+
           mkdir -p release-apks
           cp app/build/outputs/apk/debug/app-debug.apk "release-apks/Nuxora-v${VERSION_NAME}-debug.apk"
           cp app/build/outputs/apk/release/app-release-unsigned.apk "release-apks/Nuxora-v${VERSION_NAME}-unsigned.apk"
@@ -67,19 +79,21 @@ jobs:
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
 
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
-            KEYSTORE_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
-            KEY_ALIAS="${{ secrets.KEY_ALIAS }}"
-            KEY_PASS="${{ secrets.KEY_PASSWORD }}"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Signing release APK using GitHub Secrets keystore..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
+          elif [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "ERROR: APK signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are missing!" >&2
+            exit 1
           else
+            echo "Pull request without signing secrets: generating temporary PR-only keystore..."
             keytool -genkeypair -v -keystore release.keystore \
               -alias nuxora -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass android -keypass android \
-              -dname "CN=Nuxora, OU=CI, O=Nuxora, L=ID, S=ID, C=ID"
-            KEYSTORE_PASS="android"
-            KEY_ALIAS="nuxora"
-            KEY_PASS="android"
+              -dname "CN=Nuxora, OU=CI-PR, O=Nuxora, L=ID, S=ID, C=ID"
+            export KEYSTORE_PASSWORD="android"
+            export KEY_ALIAS="nuxora"
+            export KEY_PASSWORD="android"
           fi
 
           "$ZIPALIGN" -f -p 4 \
@@ -89,12 +103,17 @@ jobs:
           "$APKSIGNER" sign \
             --ks release.keystore \
             --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "pass:$KEYSTORE_PASS" \
-            --key-pass "pass:$KEY_PASS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
             --out "release-apks/Nuxora-v${VERSION_NAME}-signed.apk" \
             "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk"
 
-          rm -f "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk" release.keystore
+          rm -f "release-apks/Nuxora-v${VERSION_NAME}-aligned.apk" "release-apks/Nuxora-v${VERSION_NAME}-signed.apk.idsig" release.keystore
+
+          "$APKSIGNER" verify --verbose --print-certs "release-apks/Nuxora-v${VERSION_NAME}-signed.apk"
 
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4

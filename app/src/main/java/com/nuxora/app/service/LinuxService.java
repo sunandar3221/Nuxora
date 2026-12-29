@@ -57,15 +57,17 @@ public class LinuxService extends Service {
     private NotificationManager notificationManager;
 
     public static void startTerminal(Context context, long distroId, String distroName) {
-        Intent intent = new Intent(context, LinuxService.class);
-        intent.setAction(ACTION_START_TERMINAL);
-        intent.putExtra(EXTRA_DISTRO_ID, distroId);
-        intent.putExtra(EXTRA_DISTRO_NAME, distroName);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
-        }
+        try {
+            Intent intent = new Intent(context, LinuxService.class);
+            intent.setAction(ACTION_START_TERMINAL);
+            intent.putExtra(EXTRA_DISTRO_ID, distroId);
+            intent.putExtra(EXTRA_DISTRO_NAME, distroName);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Exception ignored) {}
     }
 
     public static void stopTerminal(Context context) {
@@ -77,14 +79,16 @@ public class LinuxService extends Service {
     }
 
     public static void startInstall(Context context, String distroName) {
-        Intent intent = new Intent(context, LinuxService.class);
-        intent.setAction(ACTION_START_INSTALL);
-        intent.putExtra(EXTRA_DISTRO_NAME, distroName);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
-        }
+        try {
+            Intent intent = new Intent(context, LinuxService.class);
+            intent.setAction(ACTION_START_INSTALL);
+            intent.putExtra(EXTRA_DISTRO_NAME, distroName);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Exception ignored) {}
     }
 
     public static void updateInstallProgress(Context context, String distroName, String statusText, int percent, boolean isIndeterminate) {
@@ -116,10 +120,12 @@ public class LinuxService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) return START_STICKY;
+        if (intent == null || intent.getAction() == null) {
+            checkStopSelf();
+            return START_NOT_STICKY;
+        }
 
         String action = intent.getAction();
-        if (action == null) return START_STICKY;
 
         switch (action) {
             case ACTION_START_TERMINAL: {
@@ -141,17 +147,26 @@ public class LinuxService extends Service {
                 // 1. Matikan sesi terminal yang sedang berjalan di TerminalActivity
                 TerminalActivity.stopCurrentTerminal(this);
 
-                // 2. Bersihkan status database dan chroot mount
+                // 2. Bersihkan status database segera, lalu unmount chroot di background thread
                 try {
                     List<InstalledDistro> distros = DistroDatabaseHelper.getInstance(this).getAllInstalledDistros();
-                    ChrootManager chrootManager = new ChrootManager(this);
+                    java.util.ArrayList<InstalledDistro> rootToStop = new java.util.ArrayList<>();
                     for (InstalledDistro d : distros) {
                         if (d.isRunning()) {
                             if (d.getExecutionMode() == ExecutionMode.ROOT) {
-                                chrootManager.stopChroot(d);
+                                rootToStop.add(d);
                             }
                             DistroDatabaseHelper.getInstance(this).updateRunningStatus(d.getId(), false);
                         }
+                    }
+                    if (!rootToStop.isEmpty()) {
+                        final Context appCtx = getApplicationContext();
+                        new Thread(() -> {
+                            ChrootManager chrootManager = new ChrootManager(appCtx);
+                            for (InstalledDistro d : rootToStop) {
+                                chrootManager.stopChroot(d);
+                            }
+                        }).start();
                     }
                 } catch (Exception e) {
                     Log.e(TAG, "Gagal membersihkan status distro", e);
@@ -229,7 +244,7 @@ public class LinuxService extends Service {
             }
         }
 
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void checkStopSelf() {

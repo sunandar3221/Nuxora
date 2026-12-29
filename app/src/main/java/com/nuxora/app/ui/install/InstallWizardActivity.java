@@ -1,10 +1,7 @@
 package com.nuxora.app.ui.install;
 
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -16,14 +13,8 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.nuxora.app.R;
-import com.nuxora.app.core.ExtractionHelper;
-import com.nuxora.app.core.PRootManager;
-import com.nuxora.app.core.ScriptGenerator;
-import com.nuxora.app.data.database.DistroDatabaseHelper;
 import com.nuxora.app.data.model.Distro;
 import com.nuxora.app.data.model.ExecutionMode;
-import com.nuxora.app.data.model.InstalledDistro;
-import com.nuxora.app.service.LinuxService;
 import com.nuxora.app.ui.terminal.TerminalActivity;
 import com.nuxora.app.utils.DeviceUtils;
 import com.google.android.material.appbar.MaterialToolbar;
@@ -34,14 +25,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.textfield.TextInputEditText;
-
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 
 public class InstallWizardActivity extends AppCompatActivity implements com.nuxora.app.core.InstallManager.InstallListener {
 
@@ -88,8 +71,12 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
         distro = (Distro) getIntent().getSerializableExtra(EXTRA_DISTRO);
         localFileUriString = getIntent().getStringExtra(EXTRA_LOCAL_FILE_URI);
 
-        if (distro == null) {
-            com.nuxora.app.core.InstallManager manager = com.nuxora.app.core.InstallManager.getInstance();
+        com.nuxora.app.core.InstallManager manager = com.nuxora.app.core.InstallManager.getInstance();
+        if (distro != null) {
+            if (!manager.isInstalling()) {
+                manager.reset();
+            }
+        } else {
             if (manager.isInstalling() || manager.isCompleted()) {
                 String dName = manager.getDistroDisplayName();
                 if (dName == null || dName.isEmpty()) dName = "Linux Distro";
@@ -111,14 +98,9 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
         manager.setListener(this);
 
         if (manager.isInstalling()) {
+            setFormEnabled(false);
             btnActionInstall.setEnabled(false);
             btnActionInstall.setText("Menginstal…");
-            cardModeProot.setEnabled(false);
-            cardModeRoot.setEnabled(false);
-            etDistroName.setEnabled(false);
-            switchMountSdcard.setEnabled(false);
-            if (switchInstallExtras != null) switchInstallExtras.setEnabled(false);
-            if (switchSetupUser != null) switchSetupUser.setEnabled(false);
             progressSection.setVisibility(View.VISIBLE);
 
             StringBuilder sb = new StringBuilder();
@@ -148,6 +130,18 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
             btnActionInstall.setText(R.string.btn_terminal);
             btnActionInstall.setIconResource(R.drawable.ic_terminal);
             btnActionInstall.setEnabled(true);
+        } else if (manager.getErrorMessage() != null) {
+            progressSection.setVisibility(View.VISIBLE);
+            StringBuilder sb = new StringBuilder();
+            for (String l : manager.getLogs()) {
+                sb.append(l).append("\n");
+            }
+            tvLogs.setText(sb.toString());
+            progressBar.setIndeterminate(false);
+            tvProgressStatus.setText("Gagal: " + manager.getErrorMessage());
+            setFormEnabled(true);
+            btnActionInstall.setEnabled(true);
+            btnActionInstall.setText("Coba Lagi");
         }
     }
 
@@ -252,7 +246,17 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
         openTerminalAndFinish();
     }
 
+    private void setFormEnabled(boolean enabled) {
+        if (cardModeProot != null) cardModeProot.setEnabled(enabled);
+        if (cardModeRoot != null) cardModeRoot.setEnabled(enabled);
+        if (etDistroName != null) etDistroName.setEnabled(enabled);
+        if (switchMountSdcard != null) switchMountSdcard.setEnabled(enabled);
+        if (switchInstallExtras != null) switchInstallExtras.setEnabled(enabled);
+        if (switchSetupUser != null) switchSetupUser.setEnabled(enabled);
+    }
+
     private void openTerminalAndFinish() {
+        com.nuxora.app.core.InstallManager.getInstance().reset();
         Intent intent = new Intent(this, TerminalActivity.class);
         intent.putExtra(TerminalActivity.EXTRA_DISTRO_ID, installedDistroId);
         startActivity(intent);
@@ -274,12 +278,7 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
     private void startInstallation() {
         btnActionInstall.setEnabled(false);
         btnActionInstall.setText("Menginstal…");
-        cardModeProot.setEnabled(false);
-        cardModeRoot.setEnabled(false);
-        etDistroName.setEnabled(false);
-        switchMountSdcard.setEnabled(false);
-        if (switchInstallExtras != null) switchInstallExtras.setEnabled(false);
-        if (switchSetupUser != null) switchSetupUser.setEnabled(false);
+        setFormEnabled(false);
         progressSection.setVisibility(View.VISIBLE);
 
         final ExecutionMode executionMode = radioRoot.isChecked() ? ExecutionMode.ROOT : ExecutionMode.PROOT;
@@ -362,6 +361,10 @@ public class InstallWizardActivity extends AppCompatActivity implements com.nuxo
 
     @Override
     public void onError(String error) {
+        setFormEnabled(true);
+        if (progressBar != null) {
+            progressBar.setIndeterminate(false);
+        }
         if (tvProgressStatus != null) {
             tvProgressStatus.setText("Gagal: " + error);
         }

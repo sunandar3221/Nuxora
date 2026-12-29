@@ -38,8 +38,14 @@ public class AddCustomDistroDialog extends DialogFragment {
             result -> {
                 if (result.getResultCode() == Activity.RESULT_OK && result.getData() != null) {
                     selectedFileUri = result.getData().getData();
-                    if (selectedFileUri != null && tvSelectedFile != null) {
-                        tvSelectedFile.setText(selectedFileUri.getLastPathSegment());
+                    if (selectedFileUri != null) {
+                        try {
+                            requireContext().getContentResolver().takePersistableUriPermission(
+                                    selectedFileUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Exception ignored) {}
+                        if (tvSelectedFile != null) {
+                            tvSelectedFile.setText(selectedFileUri.getLastPathSegment());
+                        }
                     }
                 }
             }
@@ -59,6 +65,7 @@ public class AddCustomDistroDialog extends DialogFragment {
         btnPickFile.setOnClickListener(v -> {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             intent.setType("*/*");
             filePickerLauncher.launch(intent);
         });
@@ -98,6 +105,8 @@ public class AddCustomDistroDialog extends DialogFragment {
                     intent.putExtra(InstallWizardActivity.EXTRA_DISTRO, customDistro);
                     if (selectedFileUri != null) {
                         intent.putExtra(InstallWizardActivity.EXTRA_LOCAL_FILE_URI, selectedFileUri.toString());
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        intent.setClipData(android.content.ClipData.newRawUri("", selectedFileUri));
                     }
                     startActivity(intent);
                 })

@@ -39,11 +39,11 @@ public class StoragePermissionHelper {
         // 3. Fallback: Direct filesystem readability test
         try {
             java.io.File sdcard = new java.io.File("/sdcard");
-            if (sdcard.exists() && sdcard.canRead()) {
+            if (sdcard.exists() && sdcard.canRead() && sdcard.listFiles() != null) {
                 return true;
             }
             java.io.File emulated = new java.io.File("/storage/emulated/0");
-            if (emulated.exists() && emulated.canRead()) {
+            if (emulated.exists() && emulated.canRead() && emulated.listFiles() != null) {
                 return true;
             }
         } catch (Throwable ignored) {}

@@ -66,13 +66,15 @@ static bool nuxora_classify_host_storage_path(const char *raw_host_path,
 	    strcmp(buf, "/storage/emulated") == 0 ||
 	    strcmp(buf, "/storage/emulated/0") == 0 ||
 	    strcmp(buf, "/storage/self") == 0 ||
-	    strcmp(buf, "/storage/self/primary") == 0) {
+	    strcmp(buf, "/storage/self/primary") == 0 ||
+	    strcmp(buf, "/data/media/0") == 0) {
 		return true;
 	}
 
 	static const char *const prefixes[] = {
 		"/storage/emulated/0/",
 		"/storage/self/primary/",
+		"/data/media/0/",
 		"/mnt/sdcard/",
 		"/sdcard/"
 	};
@@ -111,16 +113,16 @@ static bool nuxora_is_bypass_active_or_expire(const char *rootfs)
 		return false;
 
 	time_t now = time(NULL);
-	long last_ts = 0;
+	long long last_ts = 0;
 
 	FILE *f = fopen(ts_path, "r");
 	if (f != NULL) {
-		if (fscanf(f, "%ld", &last_ts) != 1)
+		if (fscanf(f, "%lld", &last_ts) != 1)
 			last_ts = 0;
 		fclose(f);
 	}
 
-	if (now > 0 && last_ts > 0 && (now - (time_t) last_ts) >= NUXORA_BYPASS_EXPIRE_SEC) {
+	if (now > 0 && last_ts > 0 && ((long long) now - last_ts) >= (long long) NUXORA_BYPASS_EXPIRE_SEC) {
 		unlink(flag_path);
 		unlink(ts_path);
 		fprintf(stderr, "[Nuxora PRoot Security] Bypass hapus /sdcard telah KEDALUWARSA (3 hari tanpa aktivitas). Perlindungan otomatis aktif kembali!\n");
@@ -131,7 +133,7 @@ static bool nuxora_is_bypass_active_or_expire(const char *rootfs)
 	if (now > 0) {
 		FILE *wf = fopen(ts_path, "w");
 		if (wf != NULL) {
-			fprintf(wf, "%ld\n", (long) now);
+			fprintf(wf, "%lld\n", (long long) now);
 			fclose(wf);
 		}
 	}
@@ -178,13 +180,9 @@ static bool nuxora_is_whitelisted_subpath(const char *rootfs, const char *rel)
 	return allowed;
 }
 
-static int nuxora_check_sysarg_host_path(Tracee *tracee, Reg sysarg)
+static int nuxora_check_host_path(Tracee *tracee, const char *host_path)
 {
-	char host_path[PATH_MAX];
 	char rel[PATH_MAX];
-
-	if (get_sysarg_path(tracee, host_path, sysarg) < 0)
-		return 0;
 
 	if (!nuxora_classify_host_storage_path(host_path, rel, sizeof(rel)))
 		return 0;
@@ -201,6 +199,41 @@ static int nuxora_check_sysarg_host_path(Tracee *tracee, Reg sysarg)
 	return -EACCES;
 }
 
+static int nuxora_check_sysarg_host_path(Tracee *tracee, Reg sysarg)
+{
+	char host_path[PATH_MAX];
+
+	if (get_sysarg_path(tracee, host_path, sysarg) < 0)
+		return 0;
+
+	return nuxora_check_host_path(tracee, host_path);
+}
+
+static int nuxora_check_fd_host_path(Tracee *tracee, Reg fd_reg)
+{
+	int fd = (int) peek_reg(tracee, CURRENT, fd_reg);
+	if (fd < 0)
+		return 0;
+
+	char proc_link[64];
+	char host_path[PATH_MAX];
+	if (snprintf(proc_link, sizeof(proc_link), "/proc/%d/fd/%d", (int) tracee->pid, fd) >= (int) sizeof(proc_link))
+		return 0;
+
+	ssize_t n = readlink(proc_link, host_path, sizeof(host_path) - 1);
+	if (n <= 0)
+		return 0;
+	host_path[n] = '\0';
+
+	static const char deleted_suffix[] = " (deleted)";
+	size_t suffix_len = sizeof(deleted_suffix) - 1;
+	if ((size_t) n > suffix_len && strcmp(host_path + n - suffix_len, deleted_suffix) == 0) {
+		host_path[n - suffix_len] = '\0';
+	}
+
+	return nuxora_check_host_path(tracee, host_path);
+}
+
 int nuxora_guard_syscall_enter(Tracee *tracee, Sysnum sysnum)
 {
 	int status = 0;
@@ -210,7 +243,13 @@ int nuxora_guard_syscall_enter(Tracee *tracee, Sysnum sysnum)
 	case PR_rmdir:
 	case PR_truncate:
 	case PR_truncate64:
+	case PR_creat:
 		status = nuxora_check_sysarg_host_path(tracee, SYSARG_1);
+		break;
+
+	case PR_ftruncate:
+	case PR_ftruncate64:
+		status = nuxora_check_fd_host_path(tracee, SYSARG_1);
 		break;
 
 	case PR_unlinkat:

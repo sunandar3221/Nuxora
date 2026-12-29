@@ -161,6 +161,17 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
         db.delete(TABLE_INSTALLED, COL_ID + "=?", new String[]{String.valueOf(id)});
     }
 
+    private ExecutionMode parseExecutionMode(String modeStr) {
+        if (modeStr == null || modeStr.trim().isEmpty()) {
+            return ExecutionMode.PROOT;
+        }
+        try {
+            return ExecutionMode.valueOf(modeStr);
+        } catch (Exception e) {
+            return ExecutionMode.PROOT;
+        }
+    }
+
     public synchronized List<InstalledDistro> getAllInstalledDistros() {
         List<InstalledDistro> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
@@ -173,7 +184,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                     distro.setDistroKey(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISTRO_KEY)));
                     distro.setRootfsPath(cursor.getString(cursor.getColumnIndexOrThrow(COL_ROOTFS_PATH)));
                     String modeStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE));
-                    distro.setExecutionMode(ExecutionMode.valueOf(modeStr));
+                    distro.setExecutionMode(parseExecutionMode(modeStr));
                     distro.setRunning(cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_RUNNING)) == 1);
                     distro.setMountSdcard(cursor.getInt(cursor.getColumnIndexOrThrow(COL_MOUNT_SDCARD)) == 1);
                     distro.setInstalledAt(cursor.getLong(cursor.getColumnIndexOrThrow(COL_INSTALLED_AT)));
@@ -213,7 +224,7 @@ public class DistroDatabaseHelper extends SQLiteOpenHelper {
                 distro.setName(cursor.getString(cursor.getColumnIndexOrThrow(COL_NAME)));
                 distro.setDistroKey(cursor.getString(cursor.getColumnIndexOrThrow(COL_DISTRO_KEY)));
                 distro.setRootfsPath(cursor.getString(cursor.getColumnIndexOrThrow(COL_ROOTFS_PATH)));
-                distro.setExecutionMode(ExecutionMode.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE))));
+                distro.setExecutionMode(parseExecutionMode(cursor.getString(cursor.getColumnIndexOrThrow(COL_EXECUTION_MODE))));
                 distro.setRunning(cursor.getInt(cursor.getColumnIndexOrThrow(COL_IS_RUNNING)) == 1);
                 distro.setMountSdcard(cursor.getInt(cursor.getColumnIndexOrThrow(COL_MOUNT_SDCARD)) == 1);
                 distro.setInstalledAt(cursor.getLong(cursor.getColumnIndexOrThrow(COL_INSTALLED_AT)));

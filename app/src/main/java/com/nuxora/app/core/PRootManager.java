@@ -19,12 +19,12 @@ import java.util.concurrent.TimeUnit;
 
 public class PRootManager {
 
-    public static final String PROOT_BINARY_VERSION = "v1.6.4-nuxora-guard";
+    public static final String PROOT_BINARY_VERSION = "v1.7.0-nuxora-guard";
 
     private static final String[] PROOT_RELEASE_URL_BASES = new String[]{
             "https://github.com/sunandar3221/Nuxora/releases/latest/download/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.4/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.3/proot-"
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.7.0/proot-",
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.4/proot-"
     };
 
     private final Context context;
@@ -73,7 +73,7 @@ public class PRootManager {
             return false;
         }
         try {
-            String ver = new String(java.nio.file.Files.readAllBytes(verFile.toPath()), java.nio.charset.StandardCharsets.UTF_8).trim();
+            String ver = DeviceUtils.readFileUtf8(verFile).trim();
             return PROOT_BINARY_VERSION.equals(ver);
         } catch (Exception e) {
             return false;
@@ -85,97 +85,99 @@ public class PRootManager {
      * The APK itself contains zero GPL native binaries.
      */
     public void ensureProotBinary(ExtractionHelper.ProgressListener progressListener) throws Exception {
-        if (isProotInstalled()) {
-            return;
-        }
+        synchronized (PRootManager.class) {
+            if (isProotInstalled()) {
+                return;
+            }
 
-        String arch = resolveAssetArchDir();
+            String arch = resolveAssetArchDir();
 
-        if (progressListener != null) {
-            progressListener.onProgress("Mengunduh komponen PRoot (" + arch + ")…", 1);
-        }
+            if (progressListener != null) {
+                progressListener.onProgress("Mengunduh komponen PRoot (" + arch + ")…", 1);
+            }
 
-        File tempTarGz = new File(context.getCacheDir(), "proot_" + arch + ".tar.gz");
-        if (tempTarGz.exists()) {
-            tempTarGz.delete();
-        }
+            File tempTarGz = new File(context.getCacheDir(), "proot_" + arch + ".tar.gz");
+            if (tempTarGz.exists()) {
+                tempTarGz.delete();
+            }
 
-        OkHttpClient client = new OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .build();
-
-        boolean downloadSuccess = false;
-        String lastError = "";
-
-        for (String urlBase : PROOT_RELEASE_URL_BASES) {
-            String downloadUrl = urlBase + arch + ".tar.gz";
-            Request request = new Request.Builder()
-                    .url(downloadUrl)
-                    .header("User-Agent", "Nuxora/1.3.0 (Android; Mobile)")
+            OkHttpClient client = new OkHttpClient.Builder()
+                    .connectTimeout(30, TimeUnit.SECONDS)
+                    .readTimeout(60, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
                     .build();
 
-            try (Response response = client.newCall(request).execute()) {
-                if (response.isSuccessful()) {
-                    ResponseBody body = response.body();
-                    if (body != null) {
-                        try (InputStream in = body.byteStream();
-                             FileOutputStream out = new FileOutputStream(tempTarGz)) {
-                            byte[] buffer = new byte[8192];
-                            int read;
-                            while ((read = in.read(buffer)) != -1) {
-                                out.write(buffer, 0, read);
+            boolean downloadSuccess = false;
+            String lastError = "";
+
+            for (String urlBase : PROOT_RELEASE_URL_BASES) {
+                String downloadUrl = urlBase + arch + ".tar.gz";
+                Request request = new Request.Builder()
+                        .url(downloadUrl)
+                        .header("User-Agent", "Nuxora/" + com.nuxora.app.BuildConfig.VERSION_NAME + " (Android; Mobile)")
+                        .build();
+
+                try (Response response = client.newCall(request).execute()) {
+                    if (response.isSuccessful()) {
+                        ResponseBody body = response.body();
+                        if (body != null) {
+                            try (InputStream in = body.byteStream();
+                                 FileOutputStream out = new FileOutputStream(tempTarGz)) {
+                                byte[] buffer = new byte[8192];
+                                int read;
+                                while ((read = in.read(buffer)) != -1) {
+                                    out.write(buffer, 0, read);
+                                }
+                            }
+                            if (tempTarGz.exists() && tempTarGz.length() > 1000) {
+                                downloadSuccess = true;
+                                break;
                             }
                         }
-                        if (tempTarGz.exists() && tempTarGz.length() > 1000) {
-                            downloadSuccess = true;
-                            break;
-                        }
+                    } else {
+                        lastError = "HTTP " + response.code();
                     }
-                } else {
-                    lastError = "HTTP " + response.code();
+                } catch (Exception e) {
+                    lastError = e.getMessage() != null ? e.getMessage() : e.toString();
                 }
-            } catch (Exception e) {
-                lastError = e.getMessage() != null ? e.getMessage() : e.toString();
             }
-        }
 
-        if (!downloadSuccess) {
-            throw new IOException("Gagal mengunduh komponen PRoot (" + lastError + "). Pastikan koneksi internet aktif.");
-        }
+            if (!downloadSuccess) {
+                throw new IOException("Gagal mengunduh komponen PRoot (" + lastError + "). Pastikan koneksi internet aktif.");
+            }
 
-        if (progressListener != null) {
-            progressListener.onProgress("Mengekstrak komponen PRoot…", 1);
-        }
-
-        // Extract tar.gz into binDir
-        ExtractionHelper.extractArchive(tempTarGz, binDir, (file, count) -> {
             if (progressListener != null) {
-                progressListener.onProgress("Menyiapkan " + file, count);
+                progressListener.onProgress("Mengekstrak komponen PRoot…", 1);
             }
-        });
 
-        tempTarGz.delete();
+            // Extract tar.gz into binDir
+            ExtractionHelper.extractArchive(tempTarGz, binDir, (file, count) -> {
+                if (progressListener != null) {
+                    progressListener.onProgress("Menyiapkan " + file, count);
+                }
+            });
 
-        // Ensure executable permissions
-        String[] files = {"proot", "loader", "libtalloc.so.2"};
-        for (String fileName : files) {
-            File targetFile = new File(binDir, fileName);
-            if (targetFile.exists()) {
-                targetFile.setExecutable(true, false);
-                targetFile.setReadable(true, false);
-                try {
-                    Runtime.getRuntime().exec(new String[]{"chmod", "755", targetFile.getAbsolutePath()}).waitFor();
-                } catch (Exception ignored) {}
+            tempTarGz.delete();
+
+            // Ensure executable permissions
+            String[] files = {"proot", "loader", "libtalloc.so.2"};
+            for (String fileName : files) {
+                File targetFile = new File(binDir, fileName);
+                if (targetFile.exists()) {
+                    targetFile.setExecutable(true, false);
+                    targetFile.setReadable(true, false);
+                    try {
+                        Runtime.getRuntime().exec(new String[]{"chmod", "755", targetFile.getAbsolutePath()}).waitFor();
+                    } catch (Exception ignored) {}
+                }
             }
+
+            // Save version marker so future hardened PRoot upgrades auto-trigger
+            try (FileOutputStream fos = new FileOutputStream(new File(binDir, ".proot_version"))) {
+                fos.write(PROOT_BINARY_VERSION.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) {}
         }
-
-        // Save version marker so future hardened PRoot upgrades auto-trigger
-        try (FileOutputStream fos = new FileOutputStream(new File(binDir, ".proot_version"))) {
-            fos.write(PROOT_BINARY_VERSION.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (Exception ignored) {}
     }
 
     private String resolveAssetArchDir() {

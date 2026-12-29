@@ -443,13 +443,10 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
             // Auto-expire sdcard bypass if inactive for 3 days
             ScriptGenerator.syncAndExpireSdcardBypass(this, targetDistro);
 
-            // If storage permission or Shizuku permission is granted, ensure distro reflects it
+            // If storage permission is missing while mountSdcard is enabled, prompt the user
             boolean hasStorage = StoragePermissionHelper.hasStoragePermission(this) ||
                     ShizukuHelper.hasShizukuPermission();
-            if (hasStorage && !targetDistro.isMountSdcard()) {
-                targetDistro.setMountSdcard(true);
-                DistroDatabaseHelper.getInstance(this).updateMountSdcard(targetDistro.getId(), true);
-            } else if (targetDistro.isMountSdcard() && !hasStorage) {
+            if (targetDistro.isMountSdcard() && !hasStorage) {
                 StoragePermissionHelper.requestStoragePermission(this);
             }
             if (ShizukuHelper.hasShizukuPermission()) {
@@ -579,16 +576,26 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
         List<SessionTab> sessionsToClose = new ArrayList<>(activeSessions);
         activeSessions.clear();
 
+        final Context appCtx = getApplicationContext();
+        final List<InstalledDistro> rootToStop = new ArrayList<>();
         for (SessionTab tab : sessionsToClose) {
             if (tab.session != null) {
                 tab.session.finishIfRunning();
             }
             if (tab.distro != null) {
                 if (tab.distro.getExecutionMode() == ExecutionMode.ROOT) {
-                    new ChrootManager(this).stopChroot(tab.distro);
+                    rootToStop.add(tab.distro);
                 }
                 DistroDatabaseHelper.getInstance(this).updateRunningStatus(tab.distro.getId(), false);
             }
+        }
+        if (!rootToStop.isEmpty()) {
+            new Thread(() -> {
+                ChrootManager chrootManager = new ChrootManager(appCtx);
+                for (InstalledDistro d : rootToStop) {
+                    chrootManager.stopChroot(d);
+                }
+            }).start();
         }
         LinuxService.stopTerminal(this);
         if (returnToHome) {
@@ -616,7 +623,9 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
         }
         if (!distroStillUsed) {
             if (closing.distro.getExecutionMode() == ExecutionMode.ROOT) {
-                new ChrootManager(this).stopChroot(closing.distro);
+                final Context appCtx = getApplicationContext();
+                final InstalledDistro distroToStop = closing.distro;
+                new Thread(() -> new ChrootManager(appCtx).stopChroot(distroToStop)).start();
             }
             DistroDatabaseHelper.getInstance(this).updateRunningStatus(closing.distro.getId(), false);
         }
@@ -776,19 +785,29 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
         if (sInstance != null && sInstance.get() == this) {
             sInstance = null;
         }
-        if (isFinishing()) {
+        if (isFinishing() && !activeSessions.isEmpty()) {
+            final Context appCtx = getApplicationContext();
+            final List<InstalledDistro> rootToStop = new ArrayList<>();
             for (SessionTab tab : activeSessions) {
                 if (tab.session != null) {
                     tab.session.finishIfRunning();
                 }
                 if (tab.distro != null) {
                     if (tab.distro.getExecutionMode() == ExecutionMode.ROOT) {
-                        new ChrootManager(this).stopChroot(tab.distro);
+                        rootToStop.add(tab.distro);
                     }
                     DistroDatabaseHelper.getInstance(this).updateRunningStatus(tab.distro.getId(), false);
                 }
             }
             activeSessions.clear();
+            if (!rootToStop.isEmpty()) {
+                new Thread(() -> {
+                    ChrootManager chrootManager = new ChrootManager(appCtx);
+                    for (InstalledDistro d : rootToStop) {
+                        chrootManager.stopChroot(d);
+                    }
+                }).start();
+            }
             LinuxService.stopTerminal(this);
         }
     }

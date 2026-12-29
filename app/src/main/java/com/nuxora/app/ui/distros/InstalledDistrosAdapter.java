@@ -88,7 +88,10 @@ public class InstalledDistrosAdapter extends RecyclerView.Adapter<InstalledDistr
             boolean newMount = !item.isMountSdcard();
             item.setMountSdcard(newMount);
             com.nuxora.app.data.database.DistroDatabaseHelper.getInstance(v.getContext()).updateMountSdcard(item.getId(), newMount);
-            notifyItemChanged(holder.getAdapterPosition());
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION) {
+                notifyItemChanged(pos);
+            }
         });
 
         // Bypass warning badge

@@ -135,13 +135,38 @@ public class ShizukuHelper {
             };
 
             for (String cmd : commands) {
+                Process process = null;
                 try {
-                    Process process = execCommand(cmd);
+                    String safeCmd = cmd.contains(">/dev/null") ? cmd : (cmd + " >/dev/null 2>&1");
+                    process = execCommand(safeCmd);
                     if (process != null) {
-                        process.waitFor();
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            boolean done = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+                            if (!done) {
+                                process.destroyForcibly();
+                            }
+                        } else {
+                            final Process procRef = process;
+                            Thread waiter = new Thread(() -> {
+                                try {
+                                    procRef.waitFor();
+                                } catch (InterruptedException ignored) {}
+                            });
+                            waiter.setDaemon(true);
+                            waiter.start();
+                            waiter.join(5000);
+                            if (waiter.isAlive()) {
+                                process.destroy();
+                            }
+                        }
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Command failed: " + cmd + " (" + e.getMessage() + ")");
+                    if (process != null) {
+                        try {
+                            process.destroy();
+                        } catch (Exception ignored) {}
+                    }
                 }
             }
             return true;

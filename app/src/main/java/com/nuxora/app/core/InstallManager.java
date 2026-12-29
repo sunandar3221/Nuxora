@@ -144,6 +144,10 @@ public class InstallManager {
                                 boolean installExtras, boolean setupUser, String newUsername,
                                 String newPassword, String selectedGroups, boolean isDefaultUser) {
         LinuxService.startInstall(context, displayName);
+            File archiveFile = null;
+            File targetRootfsDir = null;
+            boolean savedToDb = false;
+
         try {
             log("Memulai proses instalasi untuk " + displayName + "…");
             log("Mode: " + executionMode.getDisplayName());
@@ -176,7 +180,7 @@ public class InstallManager {
                 if (lower.contains(".tar.gz") || lower.contains(".tgz")) fileExt = ".tar.gz";
                 else if (lower.contains(".tar.bz2")) fileExt = ".tar.bz2";
             }
-            File archiveFile = new File(cacheDir, "rootfs_" + distro.getId() + fileExt);
+            archiveFile = new File(cacheDir, "rootfs_" + distro.getId() + fileExt);
             if (archiveFile.exists()) {
                 archiveFile.delete();
             }
@@ -221,7 +225,7 @@ public class InstallManager {
             if (!distrosBaseDir.exists()) distrosBaseDir.mkdirs();
 
             String folderName = distro.getId() + "_" + System.currentTimeMillis();
-            File targetRootfsDir = new File(distrosBaseDir, folderName);
+            targetRootfsDir = new File(distrosBaseDir, folderName);
             targetRootfsDir.mkdirs();
 
             log("Mengekstrak ke: " + targetRootfsDir.getAbsolutePath());
@@ -252,10 +256,7 @@ public class InstallManager {
             if (!instRootDir.exists()) instRootDir.mkdirs();
             File instRootSdcard = new File(instRootDir, "sdcard");
             try {
-                if (instRootSdcard.exists() || java.nio.file.Files.isSymbolicLink(instRootSdcard.toPath())) {
-                    instRootSdcard.delete();
-                }
-                java.nio.file.Files.createSymbolicLink(instRootSdcard.toPath(), java.nio.file.Paths.get("/sdcard"));
+                DeviceUtils.createSymbolicLink(instRootSdcard, "/sdcard");
             } catch (Exception ignored) {}
 
             // 5. Run extras installation if selected
@@ -265,16 +266,20 @@ public class InstallManager {
                 LinuxService.updateInstallProgress(context, displayName, "Memasang paket penting (extras)…", 97, true);
                 log("\n--- Menjalankan Pemasangan Paket Penting (Extras) ---");
                 log("Memasang perkakas dasar (nano, curl, wget, sudo, ca-certificates)...");
-                runExtrasInstallation(context, executionMode, targetRootfsDir);
-                // Mark extras as installed and remove /root/install-extras.sh so /root stays clean
-                try {
-                    File etcDir = new File(targetRootfsDir, "etc");
-                    if (!etcDir.exists()) etcDir.mkdirs();
-                    new File(etcDir, ".nuxora_extras_installed").createNewFile();
-                    File rootExtras = new File(targetRootfsDir, "root/install-extras.sh");
-                    if (rootExtras.exists()) rootExtras.delete();
-                } catch (Exception ignored) {}
-                log("--- Pemasangan Paket Penting Selesai! ---\n");
+                boolean extrasOk = runExtrasInstallation(context, executionMode, targetRootfsDir);
+                if (extrasOk) {
+                    // Mark extras as installed and remove /root/install-extras.sh so /root stays clean
+                    try {
+                        File etcDir = new File(targetRootfsDir, "etc");
+                        if (!etcDir.exists()) etcDir.mkdirs();
+                        new File(etcDir, ".nuxora_extras_installed").createNewFile();
+                        File rootExtras = new File(targetRootfsDir, "root/install-extras.sh");
+                        if (rootExtras.exists()) rootExtras.delete();
+                    } catch (Exception ignored) {}
+                    log("--- Pemasangan Paket Penting Selesai! ---\n");
+                } else {
+                    log("[Peringatan] Paket penting belum terpasang sempurna. Jalankan manual nanti: ~/install-extras.sh atau /usr/local/bin/install-extras\n");
+                }
             } else {
                 log("Paket penting dilewati. Anda dapat memasangnya kapan saja di terminal dengan: ~/install-extras.sh atau /usr/local/bin/install-extras");
             }
@@ -313,6 +318,7 @@ public class InstallManager {
             }
 
             long id = DistroDatabaseHelper.getInstance(context).insertDistro(installed);
+            savedToDb = true;
             log("Instalasi berhasil disimpan ke database!");
 
             synchronized (this) {
@@ -333,6 +339,12 @@ public class InstallManager {
             });
 
         } catch (Exception e) {
+            if (archiveFile != null && archiveFile.exists()) {
+                archiveFile.delete();
+            }
+            if (!savedToDb && targetRootfsDir != null && targetRootfsDir.exists()) {
+                DeviceUtils.deleteRecursive(targetRootfsDir);
+            }
             final String err = e.getMessage() != null ? e.getMessage() : e.toString();
             log("ERROR: " + err);
             synchronized (this) {
@@ -351,7 +363,7 @@ public class InstallManager {
         }
     }
 
-    private void runExtrasInstallation(Context context, ExecutionMode mode, File rootfsDir) {
+    private boolean runExtrasInstallation(Context context, ExecutionMode mode, File rootfsDir) {
         File execScript = null;
         try {
             Process process;
@@ -383,10 +395,13 @@ public class InstallManager {
             int exitCode = process.waitFor();
             if (exitCode != 0) {
                 log("[Pemberitahuan] Skrip paket selesai dengan status: " + exitCode);
+                return false;
             }
+            return true;
         } catch (Exception e) {
             log("[Peringatan] Kendala saat memasang paket penting: " + e.getMessage());
             log("Anda tetap dapat memasangnya secara manual nanti di terminal dengan: /usr/local/bin/install-extras");
+            return false;
         } finally {
             if (execScript != null && execScript.exists()) {
                 execScript.delete();
@@ -434,6 +449,11 @@ public class InstallManager {
             if (execScript != null && execScript.exists()) {
                 execScript.delete();
             }
+            // Remove setup-user script containing plaintext password
+            File userScript = new File(rootfsDir, "usr/local/bin/setup-user");
+            if (userScript.exists()) {
+                userScript.delete();
+            }
         }
     }
 
@@ -448,7 +468,7 @@ public class InstallManager {
 
         URL url = new URL(downloadUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestProperty("User-Agent", "Nuxora/1.5.0 (Android; Mobile)");
+        conn.setRequestProperty("User-Agent", "Nuxora/" + com.nuxora.app.BuildConfig.VERSION_NAME + " (Android; Mobile)");
         conn.setConnectTimeout(30000);
         conn.setReadTimeout(60000);
         conn.setInstanceFollowRedirects(false);
@@ -471,6 +491,7 @@ public class InstallManager {
         }
 
         if (responseCode != HttpURLConnection.HTTP_OK) {
+            conn.disconnect();
             throw new Exception("Server mengembalikan kode HTTP: " + responseCode);
         }
 

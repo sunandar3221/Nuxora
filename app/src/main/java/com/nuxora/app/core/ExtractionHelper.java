@@ -1,5 +1,7 @@
 package com.nuxora.app.core;
 
+import com.nuxora.app.utils.DeviceUtils;
+
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
@@ -10,16 +12,83 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 
 public class ExtractionHelper {
 
     public interface ProgressListener {
         void onProgress(String currentFile, int count);
+    }
+
+    private static String normalizeAbsolutePath(String path) {
+        Deque<String> stack = new ArrayDeque<>();
+        String[] parts = path.split("/");
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part)) {
+                continue;
+            }
+            if ("..".equals(part)) {
+                if (!stack.isEmpty()) {
+                    stack.removeLast();
+                }
+            } else {
+                stack.addLast(part);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String segment : stack) {
+            sb.append('/').append(segment);
+        }
+        return sb.length() == 0 ? "/" : sb.toString();
+    }
+
+    private static boolean isPathInsideDir(File destDir, File candidate) throws IOException {
+        String canonicalDest = normalizeAbsolutePath(destDir.getCanonicalPath());
+        String rawCandidate = candidate.getPath();
+        String normalizedCandidate;
+        if (rawCandidate.startsWith("/")) {
+            normalizedCandidate = normalizeAbsolutePath(rawCandidate);
+        } else {
+            normalizedCandidate = normalizeAbsolutePath(canonicalDest + "/" + rawCandidate);
+        }
+        return normalizedCandidate.equals(canonicalDest)
+                || normalizedCandidate.startsWith(canonicalDest + "/");
+    }
+
+    private static String buildRelativePath(File fromDir, File toFile) {
+        String fromNorm = normalizeAbsolutePath(fromDir.getAbsolutePath());
+        String toNorm = normalizeAbsolutePath(toFile.getAbsolutePath());
+        String[] fromParts = fromNorm.equals("/") ? new String[0] : fromNorm.substring(1).split("/");
+        String[] toParts = toNorm.equals("/") ? new String[0] : toNorm.substring(1).split("/");
+
+        int common = 0;
+        int minLen = Math.min(fromParts.length, toParts.length);
+        while (common < minLen && fromParts[common].equals(toParts[common])) {
+            common++;
+        }
+
+        List<String> relParts = new ArrayList<>();
+        for (int i = common; i < fromParts.length; i++) {
+            relParts.add("..");
+        }
+        for (int i = common; i < toParts.length; i++) {
+            relParts.add(toParts[i]);
+        }
+        if (relParts.isEmpty()) {
+            return ".";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < relParts.size(); i++) {
+            if (i > 0) sb.append('/');
+            sb.append(relParts.get(i));
+        }
+        return sb.toString();
     }
 
     /**
@@ -56,32 +125,40 @@ public class ExtractionHelper {
 
         InputStream fileInputStream = new BufferedInputStream(new FileInputStream(archiveFile));
         InputStream compressorStream;
-
-        // GZIP: 0x1F, 0x8B
-        if (magic[0] == 0x1F && (magic[1] & 0xFF) == 0x8B) {
-            compressorStream = new GzipCompressorInputStream(fileInputStream);
-        }
-        // XZ: 0xFD, '7', 'z', 'X', 'Z', 0x00
-        else if ((magic[0] & 0xFF) == 0xFD && magic[1] == 0x37 && magic[2] == 0x7A && magic[3] == 0x58 && magic[4] == 0x5A && magic[5] == 0x00) {
-            compressorStream = new XZCompressorInputStream(fileInputStream);
-        }
-        // BZIP2: 'B', 'Z', 'h'
-        else if (magic[0] == 'B' && magic[1] == 'Z' && magic[2] == 'h') {
-            compressorStream = new BZip2CompressorInputStream(fileInputStream);
-        }
-        // Fallback: Check file extension or treat as uncompressed tar
-        else {
-            String fileName = archiveFile.getName().toLowerCase();
-            if (fileName.endsWith(".tar.gz") || fileName.endsWith(".tgz")) {
-                compressorStream = new GzipCompressorInputStream(fileInputStream);
-            } else if (fileName.endsWith(".tar.xz") || fileName.endsWith(".txz")) {
-                compressorStream = new XZCompressorInputStream(fileInputStream);
-            } else if (fileName.endsWith(".tar.bz2") || fileName.endsWith(".tbz2")) {
-                compressorStream = new BZip2CompressorInputStream(fileInputStream);
-            } else {
-                compressorStream = fileInputStream;
+        try {
+            // GZIP: 0x1F, 0x8B
+            if (magic[0] == 0x1F && (magic[1] & 0xFF) == 0x8B) {
+                compressorStream = new GzipCompressorInputStream(fileInputStream, true);
             }
+            // XZ: 0xFD, '7', 'z', 'X', 'Z', 0x00
+            else if ((magic[0] & 0xFF) == 0xFD && magic[1] == 0x37 && magic[2] == 0x7A && magic[3] == 0x58 && magic[4] == 0x5A && magic[5] == 0x00) {
+                compressorStream = new XZCompressorInputStream(fileInputStream);
+            }
+            // BZIP2: 'B', 'Z', 'h'
+            else if (magic[0] == 'B' && magic[1] == 'Z' && magic[2] == 'h') {
+                compressorStream = new BZip2CompressorInputStream(fileInputStream);
+            }
+            // Fallback: Check file extension or treat as uncompressed tar
+            else {
+                String fileName = archiveFile.getName().toLowerCase();
+                if (fileName.endsWith(".tar.gz") || fileName.endsWith(".tgz")) {
+                    compressorStream = new GzipCompressorInputStream(fileInputStream, true);
+                } else if (fileName.endsWith(".tar.xz") || fileName.endsWith(".txz")) {
+                    compressorStream = new XZCompressorInputStream(fileInputStream);
+                } else if (fileName.endsWith(".tar.bz2") || fileName.endsWith(".tbz2")) {
+                    compressorStream = new BZip2CompressorInputStream(fileInputStream);
+                } else {
+                    compressorStream = fileInputStream;
+                }
+            }
+        } catch (Exception e) {
+            try {
+                fileInputStream.close();
+            } catch (IOException ignored) {}
+            throw e;
         }
+
+        File canonicalDestDir = new File(destinationDir.getCanonicalPath());
 
         try (TarArchiveInputStream tarInput = new TarArchiveInputStream(compressorStream)) {
             TarArchiveEntry entry;
@@ -94,12 +171,10 @@ public class ExtractionHelper {
                     listener.onProgress(entry.getName(), count);
                 }
 
-                File outputFile = new File(destinationDir, entry.getName());
+                File outputFile = new File(canonicalDestDir, entry.getName());
 
-                // Prevent zip-slip vulnerability
-                String canonicalDest = destinationDir.getCanonicalPath();
-                String canonicalOut = outputFile.getCanonicalPath();
-                if (!canonicalOut.startsWith(canonicalDest)) {
+                // Prevent zip-slip vulnerability lexically without following rootfs symlinks
+                if (!isPathInsideDir(canonicalDestDir, outputFile)) {
                     continue;
                 }
 
@@ -114,38 +189,41 @@ public class ExtractionHelper {
                     continue;
                 } else if (entry.isSymbolicLink()) {
                     try {
-                        Path link = Paths.get(outputFile.getAbsolutePath());
-                        Path target = Paths.get(entry.getLinkName());
-                        if (Files.exists(link) || Files.isSymbolicLink(link)) {
-                            Files.delete(link);
-                        }
                         File parent = outputFile.getParentFile();
                         if (parent != null && !parent.exists()) {
                             parent.mkdirs();
                         }
-                        Files.createSymbolicLink(link, target);
+                        if (outputFile.exists() || DeviceUtils.isSymbolicLink(outputFile)) {
+                            outputFile.delete();
+                        }
+                        DeviceUtils.createSymbolicLink(outputFile, entry.getLinkName());
                     } catch (Exception ignored) {}
                 } else if (entry.isLink()) {
                     // Hard link in tar archive
                     try {
-                        File targetFile = new File(destinationDir, entry.getLinkName());
+                        File targetFile = new File(canonicalDestDir, entry.getLinkName());
+                        if (!isPathInsideDir(canonicalDestDir, targetFile)) {
+                            continue;
+                        }
                         File parent = outputFile.getParentFile();
                         if (parent != null && !parent.exists()) {
                             parent.mkdirs();
                         }
-                        if (outputFile.exists()) {
+                        if (outputFile.exists() || DeviceUtils.isSymbolicLink(outputFile)) {
                             outputFile.setWritable(true);
                             outputFile.delete();
                         }
                         try {
-                            Files.createLink(outputFile.toPath(), targetFile.toPath());
+                            DeviceUtils.createHardLink(outputFile, targetFile);
                         } catch (Throwable linkErr) {
-                            try {
-                                Files.createSymbolicLink(outputFile.toPath(), targetFile.toPath());
-                            } catch (Throwable symErr) {
-                                if (targetFile.exists()) {
-                                    Files.copy(targetFile.toPath(), outputFile.toPath());
-                                }
+                            if (targetFile.exists() && !DeviceUtils.isSymbolicLink(targetFile)) {
+                                DeviceUtils.copyFile(targetFile, outputFile);
+                            } else {
+                                String relTarget = buildRelativePath(
+                                        parent != null ? parent : canonicalDestDir,
+                                        targetFile
+                                );
+                                DeviceUtils.createSymbolicLink(outputFile, relTarget);
                             }
                         }
                     } catch (Exception ignored) {}
@@ -154,7 +232,7 @@ public class ExtractionHelper {
                     if (parent != null && !parent.exists()) {
                         parent.mkdirs();
                     }
-                    if (outputFile.exists()) {
+                    if (outputFile.exists() || DeviceUtils.isSymbolicLink(outputFile)) {
                         outputFile.setWritable(true);
                         outputFile.delete();
                     }

@@ -91,9 +91,18 @@ public class SettingsFragment extends Fragment {
         String arch = DeviceUtils.getNormalizedArch();
         tvSettingArch.setText(getString(R.string.setting_device_arch, arch));
 
-        boolean rootAvailable = DeviceUtils.isRootAvailable();
-        tvSettingRoot.setText(getString(R.string.setting_root_status,
-                rootAvailable ? getString(R.string.root_available) : getString(R.string.root_unavailable)));
+        tvSettingRoot.setText(getString(R.string.setting_root_status, "Memeriksa..."));
+        new Thread(() -> {
+            boolean rootAvailable = DeviceUtils.isRootAvailable();
+            if (isAdded()) {
+                requireActivity().runOnUiThread(() -> {
+                    if (isAdded()) {
+                        tvSettingRoot.setText(getString(R.string.setting_root_status,
+                                rootAvailable ? getString(R.string.root_available) : getString(R.string.root_unavailable)));
+                    }
+                });
+            }
+        }).start();
 
         SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         switchWakeLock.setChecked(prefs.getBoolean(PREF_WAKELOCK, true));
@@ -102,10 +111,21 @@ public class SettingsFragment extends Fragment {
         });
 
         btnClearCache.setOnClickListener(v -> {
-            clearDirectory(requireContext().getCacheDir());
-            File extCache = requireContext().getExternalCacheDir();
-            if (extCache != null) clearDirectory(extCache);
-            Toast.makeText(requireContext(), "Berkas sementara berhasil dibersihkan.", Toast.LENGTH_SHORT).show();
+            final Context appCtx = requireContext().getApplicationContext();
+            btnClearCache.setEnabled(false);
+            new Thread(() -> {
+                clearDirectory(appCtx.getCacheDir());
+                File extCache = appCtx.getExternalCacheDir();
+                if (extCache != null) clearDirectory(extCache);
+                if (isAdded()) {
+                    requireActivity().runOnUiThread(() -> {
+                        if (isAdded()) {
+                            btnClearCache.setEnabled(true);
+                            Toast.makeText(requireContext(), "Berkas sementara berhasil dibersihkan.", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            }).start();
         });
 
         btnRequestStorage.setOnClickListener(v -> {
@@ -337,25 +357,14 @@ public class SettingsFragment extends Fragment {
 
     private void clearDirectory(File dir) {
         if (dir == null) return;
-        try {
-            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) {
-                return;
-            }
-        } catch (Exception ignored) {}
+        if (com.nuxora.app.utils.DeviceUtils.isSymbolicLink(dir)) {
+            return;
+        }
         if (dir.isDirectory()) {
             File[] files = dir.listFiles();
             if (files != null) {
                 for (File file : files) {
-                    try {
-                        if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
-                            file.delete();
-                            continue;
-                        }
-                    } catch (Exception ignored) {}
-                    if (file.isDirectory()) {
-                        clearDirectory(file);
-                    }
-                    file.delete();
+                    com.nuxora.app.utils.DeviceUtils.deleteRecursive(file);
                 }
             }
         }

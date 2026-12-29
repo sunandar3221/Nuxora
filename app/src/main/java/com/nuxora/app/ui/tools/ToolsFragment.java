@@ -69,8 +69,12 @@ public class ToolsFragment extends Fragment {
                 Intent marketIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=vnc%20viewer"));
                 startActivity(marketIntent);
             } catch (Exception e) {
-                Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=vnc%20viewer&c=apps"));
-                startActivity(webIntent);
+                try {
+                    Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=vnc%20viewer&c=apps"));
+                    startActivity(webIntent);
+                } catch (Exception ex) {
+                    Toast.makeText(requireContext(), "Tidak dapat membuka aplikasi atau browser untuk VNC Viewer.", Toast.LENGTH_SHORT).show();
+                }
             }
         }
     }

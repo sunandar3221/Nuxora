@@ -68,7 +68,7 @@ public class Distro implements Serializable {
             if ((lower.equals("i686") || lower.equals("i386") || lower.equals("x86")) && rootfsUrls.containsKey("i686")) return rootfsUrls.get("i686");
             if ((lower.equals("i686") || lower.equals("i386") || lower.equals("x86")) && rootfsUrls.containsKey("x86")) return rootfsUrls.get("x86");
         }
-        return rootfsUrls.values().iterator().next();
+        return isCustom ? rootfsUrls.values().iterator().next() : null;
     }
 
     public String getDefaultShell() {

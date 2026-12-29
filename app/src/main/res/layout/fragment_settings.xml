@@ -284,7 +284,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?attr/colorOutlineVariant"
-                    android:layout_marginVertical="12dp" />
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="12dp" />
 
                 <!-- Pengembang / Developers -->
                 <LinearLayout
@@ -326,7 +327,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?attr/colorOutlineVariant"
-                    android:layout_marginVertical="12dp" />
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="12dp" />
 
                 <!-- Lisensi -->
                 <LinearLayout
@@ -374,7 +376,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?attr/colorOutlineVariant"
-                    android:layout_marginVertical="12dp" />
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="12dp" />
 
                 <!-- Repositori GitHub -->
                 <LinearLayout
@@ -422,7 +425,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="?attr/colorOutlineVariant"
-                    android:layout_marginVertical="12dp" />
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="12dp" />
 
                 <!-- Pembaruan Aplikasi (Update Check) -->
                 <LinearLayout

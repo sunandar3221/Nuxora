@@ -1,5 +1,21 @@
 # Changelog Nuxora
 
+## v1.7.0
+### Tanda Tangan APK Permanen & CI/CD
+- **Signing APK Otomatis via GitHub Secrets**: Menambahkan keystore rilis RSA 4096-bit (PKCS12) di GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) agar semua rilis APK berikutnya memakai tanda tangan yang konsisten dan bisa diperbarui tanpa uninstall.
+- **Verifikasi & Keamanan Workflow GitHub Actions**: Memperkeras `.github/workflows/build-apk.yml` dengan `concurrency`, pewarisan secret lewat `env:`, penandatanganan skema **v1/v2/v3**, fail-fast jika secret rilis hilang, cleanup keystore otomatis (`trap`), serta verifikasi `apksigner verify --print-certs`.
+- **Bersihkan `local.properties` dari Repositori**: Menghapus `local.properties` yang sebelumnya ikut ter-track di git agar build selalu memakai `$ANDROID_HOME`.
+
+### Perbaikan Bug Kritis & Stabilitas
+- **Kompatibilitas Android 7.0–7.1 (API 24–25)**: Mengganti seluruh penggunaan `java.nio.file.Files`/`Paths` dengan helper `android.system.Os` di `DeviceUtils`, `ExtractionHelper`, `PRootManager`, `ScriptGenerator`, `InstallManager`, `InstalledDistrosFragment`, dan `SettingsFragment`, serta mengganti atribut XML API 26 (`paddingHorizontal`/`layout_marginVertical`).
+- **Perbaikan `ExtractionHelper`**: Menutup kebocoran stream saat gagal mendeteksi kompresi, mengaktifkan multi-stream gzip, memperbaiki pengecekan Zip-Slip leksikal tanpa mengikuti symlink rootfs, serta memperbaiki fallback hardlink menjadi copy file atau symlink relatif (bukan path absolut host).
+- **Perbaikan Alur Instalasi & Wizard**: Mereset status `InstallManager` saat membuka wizard distro baru atau setelah masuk terminal, mengaktifkan kembali seluruh kontrol saat error, menyimpan status sukses `install-extras` hanya jika exit code `0`, menghapus sisa file rootfs/arsip saat instalasi gagal, serta menghapus skrip sementara `setup-user` yang menyimpan password plaintext.
+- **Perbaikan Pengaturan Mount `/sdcard` & UI**: Tidak lagi memaksa `mountSdcard` aktif saat pengguna sudah mematikannya, memperbaiki pembaruan teks status auto-expire bypass secara real-time, menangani `listFiles() == null`, memeriksa `NO_POSITION` pada adapter, meneruskan izin URI persisten pada distro kustom, dan membungkus fallback browser VNC dengan `try-catch`.
+- **Pencegahan ANR & Crash Layanan**: Memindahkan `DeviceUtils.isRootAvailable()`, pembersihan cache, dan `ChrootManager.stopChroot()` ke background thread, menambahkan timeout 5 detik pada eksekusi `su` & Shizuku (dengan redirection output), mengubah `LinuxService` ke `START_NOT_STICKY`, membungkus `startForegroundService`, serta menambahkan izin `VIBRATE`.
+- **Keamanan & Kompatibilitas Distro**: Mencegah distro bawaan mengunduh rootfs arsitektur yang salah, mem-parsing `ExecutionMode` secara aman, menambahkan fallback deteksi `/bin/env` dan unmount whitelist subfolder pada mode Chroot, melakukan `shellSingleQuote` pada `USERNAME`/`PASSWORD`/`GROUPS`, memperbaiki exit code `rm` campuran, menambahkan guard destinasi `rename` pada Node.js & Python, serta menambahkan auto-expire 3 hari pada guard Perl.
+- **Hardening PRoot (`v1.7.0-nuxora-guard`)**: Menambahkan perlindungan `/data/media/0`, pencegatan syscall `PR_creat`, `PR_ftruncate`, dan `PR_ftruncate64` via `/proc/<pid>/fd/<fd>`, serta memakai timestamp 64-bit (`long long`) yang aman untuk arsitektur 32-bit.
+- **Sinkronisasi PRoot & User-Agent**: Menyinkronkan `PRootManager.ensureProotBinary()` agar tidak terjadi unduhan ganda bersamaan dan memperbarui `User-Agent` dinamis sesuai `BuildConfig.VERSION_NAME`.
+
 ## v1.6.6
 ### Tampilan & Katalog
 - **Logo Resmi Distro Format WebP**: Mengganti seluruh 10 logo distro di katalog, daftar distro terpasang, wizard instalasi, dan drawer terminal menggunakan **logo resmi asli** masing-masing distro yang dikompresi ke format **WebP transparan (`192x192`)** agar tajam namun tetap super ringan (~2–5 KB per ikon).
