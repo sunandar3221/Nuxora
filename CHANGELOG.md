@@ -1,5 +1,13 @@
 # Changelog Nuxora
 
+## v1.7.2
+### Perbaikan Kritis Crash Bionic `PT_TLS` (`nuxora-shizuku`) pada ARM64 & ARM32
+- **Perataan Segmen TLS 64-Byte (`proot-patch/nuxora_shizuku.c`)**: Mengatasi error `executable's TLS segment is underaligned: alignment is 8 (skew 0), needs to be at least 64 for ARM64 Bionic (Aborted)` (dan batas 32-byte pada ARM32) saat membuka `/sdcard/Android/data` atau `/sdcard/Android/obb` melalui Shizuku. Menambahkan seksi `SHF_TLS` (`.tdata.nuxora_align`) ber-alignment 64 byte sehingga linker menghasilkan segmen `PT_TLS` dengan `p_align >= 64` dan `skew == 0`.
+- **Verifikasi Ketat ELF `PT_TLS` & Tes QEMU 4-ABI di CI (`build-proot.sh` & `build-apk.yml`)**: Mengganti pengecekan lama yang hanya menguji `x86_64` menjadi verifikasi header ELF `PT_TLS` (`p_align >= 64`, `skew == 0`, `p_vaddr % 64 == 0`, tanpa `PT_INTERP`) serta tes eksekusi nyata dan E2E protokol `NXSZ` v1 di seluruh 4 arsitektur (`arm64-v8a` via `qemu-aarch64`, `armeabi-v7a` via `qemu-arm`, `x86_64` native, dan `x86` via `qemu-i386`).
+- **Upgrade Binary Atomik & Fallback Otomatis ke Python (`ScriptGenerator.java`)**: Menyalin `nuxora-shizuku` secara atomik melalui file sementara (`.tmp` + `renameTo`) saat ukuran atau waktu modifikasi berbeda agar aman dari pembaruan versi, serta otomatis beralih ke `nuxora_shizuku_client.py` jika eksekusi binary gagal dengan kode `126`, `127`, atau `>= 128` (selain `SIGINT` `130` dan `SIGPIPE` `141`).
+- **Hardening `PATH` pada `ShizukuBridgeServer.java`**: Memastikan eksekusi perintah Shizuku (`MODE_EXEC`) selalu mengekspor `PATH="/system/bin:/system/xbin:/vendor/bin:/sbin:$PATH"` lewat `/system/bin/sh -c` agar kompatibel di ROM OEM dengan `PATH` minimal.
+- **Auto-Upgrade Komponen PRoot (`v1.7.2-nuxora-guard`)**: Aplikasi otomatis memperbarui binary PRoot dan `nuxora-shizuku` saat terminal dibuka.
+
 ## v1.7.1
 ### Perbaikan Kritis Izin Shizuku (`Android/data`, `Android/obb` & Folder Terbatas)
 - **Shizuku Bridge IPC Terautentikasi (`ShizukuBridgeServer` + `nuxora-shizuku`)**: Mengatasi error `Permission denied` saat membuka `/sdcard/Android/data`, `/sdcard/Android/obb`, dan folder lain yang dibatasi Scoped Storage Android 11–16 meskipun izin Shizuku sudah diberikan. Permintaan file diteruskan secara aman lewat socket loopback (`127.0.0.1`) bertoken acak ke proses Shizuku (`UID 2000` ADB shell atau `UID 0` root) tanpa menabrak isolasi SELinux MCS rootfs.

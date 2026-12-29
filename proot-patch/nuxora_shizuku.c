@@ -10,8 +10,21 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#define NXSZ_VERSION_STR "nuxora-shizuku 1.7.1\n"
+#define NXSZ_VERSION_STR "nuxora-shizuku 1.7.2\n"
 #define NXSZ_PROTO_VERSION 1
+
+/*
+ * Android Bionic static startup (bionic_elf_tls.cpp) requires PT_TLS alignment
+ * >= 64 on ARM64 and >= 32 on ARM32 with skew 0 (p_vaddr % p_align == 0).
+ * Linking statically against NDK libc.a alone yields p_align=8, causing SIGABRT.
+ */
+__asm__(
+    ".section .tdata.nuxora_align,\"awT\",%progbits\n"
+    ".balign 64\n"
+    ".byte 1\n"
+    ".zero 63\n"
+    ".previous\n"
+);
 
 #define MODE_EXEC 1
 #define MODE_TEST_DIR 2

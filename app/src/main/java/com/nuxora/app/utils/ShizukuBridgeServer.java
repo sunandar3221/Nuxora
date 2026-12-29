@@ -234,12 +234,17 @@ public class ShizukuBridgeServer {
                     cmd = new String[args.length + 5];
                     cmd[0] = "/system/bin/sh";
                     cmd[1] = "-c";
-                    cmd[2] = "cd \"$1\" 2>/dev/null || exit 1; shift; exec \"$@\"";
+                    cmd[2] = "export PATH=\"/system/bin:/system/xbin:/vendor/bin:/sbin:$PATH\"; cd \"$1\" 2>/dev/null || exit 1; shift; exec \"$@\"";
                     cmd[3] = "_";
                     cmd[4] = cwd;
                     System.arraycopy(args, 0, cmd, 5, args.length);
                 } else {
-                    cmd = args;
+                    cmd = new String[args.length + 4];
+                    cmd[0] = "/system/bin/sh";
+                    cmd[1] = "-c";
+                    cmd[2] = "export PATH=\"/system/bin:/system/xbin:/vendor/bin:/sbin:$PATH\"; exec \"$@\"";
+                    cmd[3] = "_";
+                    System.arraycopy(args, 0, cmd, 4, args.length);
                 }
                 forwardStdin = true;
             } else {

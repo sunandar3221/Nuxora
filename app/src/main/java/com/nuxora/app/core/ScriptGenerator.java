@@ -1847,14 +1847,26 @@ public class ScriptGenerator {
             // 1. Copy static nuxora-shizuku C client into rootfs
             if (hostShizukuClientBin != null && hostShizukuClientBin.exists() && hostShizukuClientBin.length() > 0) {
                 File dstClient = new File(usrLocalBin, "nuxora-shizuku");
-                if (!dstClient.exists() || dstClient.length() != hostShizukuClientBin.length()) {
+                if (!dstClient.exists()
+                        || dstClient.length() != hostShizukuClientBin.length()
+                        || hostShizukuClientBin.lastModified() > dstClient.lastModified()) {
+                    File tmpClient = new File(usrLocalBin, "nuxora-shizuku.tmp");
                     try {
-                        copyFileSimple(hostShizukuClientBin, dstClient);
-                        dstClient.setExecutable(true, false);
-                        dstClient.setReadable(true, false);
-                    } catch (IOException ignored) {}
+                        copyFileSimple(hostShizukuClientBin, tmpClient);
+                        tmpClient.setExecutable(true, false);
+                        tmpClient.setReadable(true, false);
+                        if (!tmpClient.renameTo(dstClient)) {
+                            copyFileSimple(hostShizukuClientBin, dstClient);
+                            dstClient.setExecutable(true, false);
+                            dstClient.setReadable(true, false);
+                            tmpClient.delete();
+                        }
+                    } catch (IOException ignored) {
+                        tmpClient.delete();
+                    }
                 } else {
                     dstClient.setExecutable(true, false);
+                    dstClient.setReadable(true, false);
                 }
             }
 
@@ -2059,7 +2071,12 @@ public class ScriptGenerator {
                 "    fi\n" +
                 "    if [ -x /usr/local/bin/nuxora-shizuku ]; then\n" +
                 "        /usr/local/bin/nuxora-shizuku \"$@\"\n" +
-                "        return $?\n" +
+                "        _nx_c_rc=$?\n" +
+                "        case \"$_nx_c_rc\" in\n" +
+                "            126|127) ;;\n" +
+                "            130|141) return \"$_nx_c_rc\" ;;\n" +
+                "            *) [ \"$_nx_c_rc\" -lt 128 ] && return \"$_nx_c_rc\" ;;\n" +
+                "        esac\n" +
                 "    fi\n" +
                 "    if [ -f /usr/local/lib/nuxora_shizuku_client.py ]; then\n" +
                 "        if [ -x /usr/bin/python3 ]; then\n" +

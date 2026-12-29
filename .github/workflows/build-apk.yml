@@ -47,6 +47,11 @@ jobs:
             echo "RELEASE_TAG=v${VERSION_NAME}" >> "$GITHUB_ENV"
           fi
 
+      - name: Install QEMU User Emulators for Cross-ABI Testing
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+
       - name: Build Hardened PRoot Binaries (Android NDK)
         run: |
           chmod +x proot-patch/build-proot.sh
