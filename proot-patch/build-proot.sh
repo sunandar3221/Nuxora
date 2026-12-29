@@ -172,7 +172,21 @@ build_abi() {
     "$STRIP" --strip-unneeded "$ABI_STAGE/loader" || true
     chmod 755 "$ABI_STAGE/proot" "$ABI_STAGE/loader" "$ABI_STAGE/libtalloc.so.2"
 
-    tar -czf "$OUT_DIR/proot-${ABI}.tar.gz" -C "$ABI_STAGE" proot loader libtalloc.so.2
+    # Build static zero-dependency Shizuku bridge client (runs cleanly inside glibc/musl PRoot)
+    "$CC" -static -O2 -Wall -Wextra -Wl,-z,noexecstack \
+        "$SCRIPT_DIR/nuxora_shizuku.c" \
+        -o "$ABI_STAGE/nuxora-shizuku"
+    "$STRIP" --strip-unneeded "$ABI_STAGE/nuxora-shizuku" || true
+    chmod 755 "$ABI_STAGE/nuxora-shizuku"
+    if "$TOOLCHAIN/bin/llvm-readelf" -l "$ABI_STAGE/nuxora-shizuku" | grep -q 'INTERP'; then
+        echo "ERROR: nuxora-shizuku for $ABI is dynamically linked (PT_INTERP found)!" >&2
+        exit 1
+    fi
+    if [ "$ABI" = "x86_64" ]; then
+        "$ABI_STAGE/nuxora-shizuku" --version
+    fi
+
+    tar -czf "$OUT_DIR/proot-${ABI}.tar.gz" -C "$ABI_STAGE" proot loader libtalloc.so.2 nuxora-shizuku
     ls -lh "$OUT_DIR/proot-${ABI}.tar.gz"
 }
 

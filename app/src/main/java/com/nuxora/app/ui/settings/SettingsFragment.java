@@ -159,8 +159,8 @@ public class SettingsFragment extends Fragment {
                         updateStorageStatus();
                         if (success) {
                             new MaterialAlertDialogBuilder(requireContext())
-                                    .setTitle("Izin Penyimpanan Luas Diterapkan")
-                                    .setMessage("Izin penyimpanan All Files Access dan bypass Scoped Storage (no_isolated_storage) berhasil diberikan via Shizuku!\n\nPenting: Jika sesi terminal sedang terbuka, silakan tutup dan buka kembali terminal agar izin sistem Android diterapkan ke proses Linux.")
+                                    .setTitle("Shizuku Bridge & Izin Aktif")
+                                    .setMessage("Izin penyimpanan dan Shizuku Bridge berhasil diaktifkan!\n\nAkses ke /sdcard/Android/data, /sdcard/Android/obb, dan folder yang membutuhkan izin Shizuku kini berjalan otomatis di:\n• Terminal Linux (cd, ls, cat, head, tail, cp, mv, mkdir, touch, stat, du, find, chmod, nano, vi, vim, serta perintah shizuku / rish)\n• Pemilih folder /sdcard di Pengaturan Distro.\n\nCatatan: Jika sesi terminal sudah terbuka sebelum pembaruan ini, tutup lalu buka ulang terminal.")
                                     .setPositiveButton("Mengerti", null)
                                     .show();
                         } else {
@@ -340,7 +340,14 @@ public class SettingsFragment extends Fragment {
         } else {
             boolean hasPermission = ShizukuHelper.hasShizukuPermission();
             if (hasPermission) {
-                tvShizukuStatus.setText("Status: Terhubung (Izin Shizuku Diberikan)");
+                int uid = ShizukuHelper.getShizukuUid();
+                if (uid == 0) {
+                    tvShizukuStatus.setText("Status: Terhubung (Root • UID 0) • Shizuku Bridge Aktif");
+                } else if (uid > 0) {
+                    tvShizukuStatus.setText("Status: Terhubung (ADB Shell • UID " + uid + ") • Shizuku Bridge Aktif");
+                } else {
+                    tvShizukuStatus.setText("Status: Terhubung (Izin Shizuku Diberikan) • Bridge Aktif");
+                }
                 tvShizukuStatus.setTextColor(Color.parseColor("#10B981"));
                 btnPairShizuku.setEnabled(false);
                 btnPairShizuku.setText("Terhubung");

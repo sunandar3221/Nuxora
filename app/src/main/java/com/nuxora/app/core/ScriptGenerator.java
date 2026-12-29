@@ -2,6 +2,7 @@ package com.nuxora.app.core;
 
 import com.nuxora.app.data.model.InstalledDistro;
 import com.nuxora.app.utils.DeviceUtils;
+import com.nuxora.app.utils.ShizukuBridgeServer;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -505,6 +506,15 @@ public class ScriptGenerator {
                 "_resolve_canon() {\n" +
                 "    _in=\"$1\"\n" +
                 "    [ -z \"$_in\" ] && return\n" +
+                "    _base_pwd=\"${NUXORA_SHIZUKU_PWD:-}\"\n" +
+                "    if [ -n \"$_base_pwd\" ]; then\n" +
+                "        case \"$_in\" in\n" +
+                "            /*) ;;\n" +
+                "            .) _in=\"$_base_pwd\" ;;\n" +
+                "            ./*) _in=\"${_base_pwd%/}/${_in#./}\" ;;\n" +
+                "            *) _in=\"${_base_pwd%/}/$_in\" ;;\n" +
+                "        esac\n" +
+                "    fi\n" +
                 "    _res=\"\"\n" +
                 "    if command -v readlink >/dev/null 2>&1; then\n" +
                 "        _res=\"$(readlink -f \"$_in\" 2>/dev/null || true)\"\n" +
@@ -516,11 +526,12 @@ public class ScriptGenerator {
                 "        _t=\"$_in\"\n" +
                 "        while [ \"${_t%/}\" != \"$_t\" ]; do _t=\"${_t%/}\"; done\n" +
                 "        [ -z \"$_t\" ] && _t=\"/\"\n" +
+                "        _cur_pwd=\"${NUXORA_SHIZUKU_PWD:-$(pwd -P 2>/dev/null || pwd 2>/dev/null)}\"\n" +
                 "        case \"$_t\" in\n" +
                 "            /*) _res=\"$_t\" ;;\n" +
-                "            .) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)\" ;;\n" +
-                "            ./*) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)/${_t#./}\" ;;\n" +
-                "            *) _res=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)/$_t\" ;;\n" +
+                "            .) _res=\"$_cur_pwd\" ;;\n" +
+                "            ./*) _res=\"${_cur_pwd%/}/${_t#./}\" ;;\n" +
+                "            *) _res=\"${_cur_pwd%/}/$_t\" ;;\n" +
                 "        esac\n" +
                 "    fi\n" +
                 "    while [ \"${_res#//}\" != \"$_res\" ]; do _res=\"/${_res#//}\"; done\n" +
@@ -584,11 +595,12 @@ public class ScriptGenerator {
                 "    _t=\"$_raw\"\n" +
                 "    while [ \"${_t%/}\" != \"$_t\" ]; do _t=\"${_t%/}\"; done\n" +
                 "    [ -z \"$_t\" ] && _t=\"/\"\n" +
+                "    _base_pwd=\"${NUXORA_SHIZUKU_PWD:-$(pwd 2>/dev/null)}\"\n" +
                 "    case \"$_t\" in\n" +
                 "        /*) _log=\"$_t\" ;;\n" +
-                "        .) _log=\"$(pwd 2>/dev/null)\" ;;\n" +
-                "        ./*) _log=\"$(pwd 2>/dev/null)/${_t#./}\" ;;\n" +
-                "        *) _log=\"$(pwd 2>/dev/null)/$_t\" ;;\n" +
+                "        .) _log=\"$_base_pwd\" ;;\n" +
+                "        ./*) _log=\"${_base_pwd%/}/${_t#./}\" ;;\n" +
+                "        *) _log=\"${_base_pwd%/}/$_t\" ;;\n" +
                 "    esac\n" +
                 "    while [ \"${_log#//}\" != \"$_log\" ]; do _log=\"/${_log#//}\"; done\n" +
                 "    while [ \"${_log%/}\" != \"$_log\" ]; do _log=\"${_log%/}\"; done\n" +
@@ -694,61 +706,147 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("rm", "REAL_RM") +
                 "\n" +
+                "_bypass_ok=0\n" +
                 "if check_bypass_or_expire \"$@\"; then\n" +
-                "    exec $REAL_RM \"$@\"\n" +
+                "    _bypass_ok=1\n" +
                 "fi\n" +
                 "\n" +
-                "argc=$#\n" +
-                "i=0\n" +
-                "end_opts=0\n" +
                 "has_blocked=0\n" +
                 "has_operands=0\n" +
-                "while [ \"$i\" -lt \"$argc\" ]; do\n" +
-                "    i=$((i + 1))\n" +
-                "    arg=\"$1\"\n" +
-                "    shift\n" +
-                "    if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
-                "        end_opts=1\n" +
-                "        set -- \"$@\" \"$arg\"\n" +
-                "    elif [ \"$end_opts\" -eq 0 ]; then\n" +
-                "        case \"$arg\" in\n" +
-                "            -*)\n" +
-                "                set -- \"$@\" \"$arg\"\n" +
-                "                ;;\n" +
-                "            *)\n" +
-                "                if is_protected_target \"$arg\"; then\n" +
-                "                    echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                    has_blocked=1\n" +
-                "                else\n" +
-                "                    has_operands=1\n" +
-                "                    set -- \"$@\" \"$arg\"\n" +
-                "                fi\n" +
-                "                ;;\n" +
-                "        esac\n" +
-                "    else\n" +
-                "        if is_protected_target \"$arg\"; then\n" +
-                "            echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "            has_blocked=1\n" +
-                "        else\n" +
-                "            has_operands=1\n" +
+                "if [ \"$_bypass_ok\" -eq 0 ]; then\n" +
+                "    argc=$#\n" +
+                "    i=0\n" +
+                "    end_opts=0\n" +
+                "    while [ \"$i\" -lt \"$argc\" ]; do\n" +
+                "        i=$((i + 1))\n" +
+                "        arg=\"$1\"\n" +
+                "        shift\n" +
+                "        if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
+                "            end_opts=1\n" +
                 "            set -- \"$@\" \"$arg\"\n" +
+                "        elif [ \"$end_opts\" -eq 0 ]; then\n" +
+                "            case \"$arg\" in\n" +
+                "                -*)\n" +
+                "                    set -- \"$@\" \"$arg\"\n" +
+                "                    ;;\n" +
+                "                *)\n" +
+                "                    if is_protected_target \"$arg\"; then\n" +
+                "                        echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                        has_blocked=1\n" +
+                "                    else\n" +
+                "                        has_operands=1\n" +
+                "                        set -- \"$@\" \"$arg\"\n" +
+                "                    fi\n" +
+                "                    ;;\n" +
+                "            esac\n" +
+                "        else\n" +
+                "            if is_protected_target \"$arg\"; then\n" +
+                "                echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                has_blocked=1\n" +
+                "            else\n" +
+                "                has_operands=1\n" +
+                "                set -- \"$@\" \"$arg\"\n" +
+                "            fi\n" +
                 "        fi\n" +
+                "    done\n" +
+                "    if [ \"$has_blocked\" -eq 1 ] && [ \"$has_operands\" -eq 0 ]; then\n" +
+                "        exit 1\n" +
                 "    fi\n" +
-                "done\n" +
-                "\n" +
-                "if [ \"$has_blocked\" -eq 1 ] && [ \"$has_operands\" -eq 0 ]; then\n" +
-                "    exit 1\n" +
                 "fi\n" +
                 "\n" +
                 "if [ $# -eq 0 ]; then\n" +
                 "    exec $REAL_RM\n" +
                 "fi\n" +
                 "\n" +
+                "_rc=0\n" +
+                "_handled_sz=0\n" +
+                "if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && [ -f \"/usr/local/lib/nuxora_shizuku.sh\" ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "    _has_sz=0\n" +
+                "    _has_loc=0\n" +
+                "    _eo=0\n" +
+                "    _opts=\"\"\n" +
+                "    for _a in \"$@\"; do\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then\n" +
+                "            case \"$_a\" in\n" +
+                "                --recursive) _opts=\"$_opts -r\"; continue ;;\n" +
+                "                --force) _opts=\"$_opts -f\"; continue ;;\n" +
+                "                --interactive) _opts=\"$_opts -i\"; continue ;;\n" +
+                "                --verbose) _opts=\"$_opts -v\"; continue ;;\n" +
+                "                --dir) _opts=\"$_opts -d\"; continue ;;\n" +
+                "                --no-preserve-root|--preserve-root) continue ;;\n" +
+                "                -*) _opts=\"$_opts $_a\"; continue ;;\n" +
+                "            esac\n" +
+                "        fi\n" +
+                "        if _nx_needs_shizuku_write \"$_a\"; then _has_sz=1; else _has_loc=1; fi\n" +
+                "    done\n" +
+                "    if [ \"$_has_sz\" -eq 1 ] && [ \"$_has_loc\" -eq 0 ]; then\n" +
+                "        (\n" +
+                "            _argc=$#; _i=0; _eo=0\n" +
+                "            while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "                _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "                if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then\n" +
+                "                    _eo=1; set -- \"$@\" \"--\"; continue\n" +
+                "                fi\n" +
+                "                if [ \"$_eo\" -eq 0 ]; then\n" +
+                "                    case \"$_a\" in\n" +
+                "                        --recursive) set -- \"$@\" \"-r\"; continue ;;\n" +
+                "                        --force) set -- \"$@\" \"-f\"; continue ;;\n" +
+                "                        --interactive) set -- \"$@\" \"-i\"; continue ;;\n" +
+                "                        --verbose) set -- \"$@\" \"-v\"; continue ;;\n" +
+                "                        --dir) set -- \"$@\" \"-d\"; continue ;;\n" +
+                "                        --no-preserve-root|--preserve-root) continue ;;\n" +
+                "                        -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "                    esac\n" +
+                "                fi\n" +
+                "                _h=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "                set -- \"$@\" \"$_h\"\n" +
+                "            done\n" +
+                "            _nx_call --no-stdin --quiet-unauth exec -- rm \"$@\"\n" +
+                "        )\n" +
+                "        _rc=$?\n" +
+                "        if [ \"$_rc\" -ne 125 ]; then\n" +
+                "            _handled_sz=1\n" +
+                "        fi\n" +
+                "    elif [ \"$_has_sz\" -eq 1 ] && [ \"$_has_loc\" -eq 1 ]; then\n" +
+                "        _eo=0; _any_fail=0; _sz_unavail=0\n" +
+                "        for _a in \"$@\"; do\n" +
+                "            if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "            if [ \"$_eo\" -eq 0 ]; then\n" +
+                "                case \"$_a\" in -*) continue ;; esac\n" +
+                "            fi\n" +
+                "            if _nx_needs_shizuku_write \"$_a\"; then\n" +
+                "                _h=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "                _nx_call --no-stdin --quiet-unauth exec -- rm $_opts -- \"$_h\"\n" +
+                "                _trc=$?\n" +
+                "                if [ \"$_trc\" -eq 125 ]; then\n" +
+                "                    _sz_unavail=1\n" +
+                "                elif [ \"$_trc\" -ne 0 ]; then\n" +
+                "                    _any_fail=1\n" +
+                "                fi\n" +
+                "            else\n" +
+                "                $REAL_RM $_opts -- \"$_a\" || _any_fail=1\n" +
+                "            fi\n" +
+                "        done\n" +
+                "        if [ \"$_sz_unavail\" -eq 0 ]; then\n" +
+                "            _handled_sz=1\n" +
+                "            _rc=$_any_fail\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "fi\n" +
+                "\n" +
+                "if [ \"$_handled_sz\" -eq 0 ]; then\n" +
+                "    if [ \"$has_blocked\" -eq 1 ]; then\n" +
+                "        $REAL_RM \"$@\"\n" +
+                "        exit 1\n" +
+                "    fi\n" +
+                "    exec $REAL_RM \"$@\"\n" +
+                "fi\n" +
                 "if [ \"$has_blocked\" -eq 1 ]; then\n" +
-                "    $REAL_RM \"$@\"\n" +
                 "    exit 1\n" +
                 "fi\n" +
-                "exec $REAL_RM \"$@\"\n";
+                "exit $_rc\n";
     }
 
     private static String getRmdirWrapperContent() {
@@ -757,22 +855,49 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("rmdir", "REAL_RMDIR") +
                 "\n" +
+                "_bypass_ok=0\n" +
                 "if check_bypass_or_expire \"$@\"; then\n" +
-                "    exec $REAL_RMDIR \"$@\"\n" +
+                "    _bypass_ok=1\n" +
                 "fi\n" +
                 "\n" +
-                "for arg in \"$@\"; do\n" +
-                "    case \"$arg\" in\n" +
-                "        -*)\n" +
-                "            ;;\n" +
-                "        *)\n" +
-                "            if is_protected_target \"$arg\"; then\n" +
-                "                echo \"[Nuxora Security] Penghapusan direktori '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                exit 1\n" +
-                "            fi\n" +
-                "            ;;\n" +
-                "    esac\n" +
-                "done\n" +
+                "if [ \"$_bypass_ok\" -eq 0 ]; then\n" +
+                "    for arg in \"$@\"; do\n" +
+                "        case \"$arg\" in\n" +
+                "            -*)\n" +
+                "                ;;\n" +
+                "            *)\n" +
+                "                if is_protected_target \"$arg\"; then\n" +
+                "                    echo \"[Nuxora Security] Penghapusan direktori '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                    exit 1\n" +
+                "                fi\n" +
+                "                ;;\n" +
+                "        esac\n" +
+                "    done\n" +
+                "fi\n" +
+                "\n" +
+                "if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && [ -f \"/usr/local/lib/nuxora_shizuku.sh\" ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "    _has_sz=0; _eo=0\n" +
+                "    for _a in \"$@\"; do\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*) continue ;; esac; fi\n" +
+                "        if _nx_needs_shizuku_write \"$_a\"; then _has_sz=1; break; fi\n" +
+                "    done\n" +
+                "    if [ \"$_has_sz\" -eq 1 ]; then\n" +
+                "        (\n" +
+                "            _argc=$#; _i=0; _eo=0\n" +
+                "            while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "                _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "                if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "                if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*) set -- \"$@\" \"$_a\"; continue ;; esac; fi\n" +
+                "                set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "            done\n" +
+                "            _nx_call --no-stdin --quiet-unauth exec -- rmdir \"$@\"\n" +
+                "        )\n" +
+                "        _rc=$?\n" +
+                "        [ \"$_rc\" -ne 125 ] && exit $_rc\n" +
+                "    fi\n" +
+                "fi\n" +
                 "\n" +
                 "exec $REAL_RMDIR \"$@\"\n";
     }
@@ -783,22 +908,42 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("unlink", "REAL_UNLINK") +
                 "\n" +
+                "_bypass_ok=0\n" +
                 "if check_bypass_or_expire \"$@\"; then\n" +
-                "    exec $REAL_UNLINK \"$@\"\n" +
+                "    _bypass_ok=1\n" +
                 "fi\n" +
                 "\n" +
-                "for arg in \"$@\"; do\n" +
-                "    case \"$arg\" in\n" +
-                "        -*)\n" +
-                "            ;;\n" +
-                "        *)\n" +
-                "            if is_protected_target \"$arg\"; then\n" +
-                "                echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                exit 1\n" +
-                "            fi\n" +
-                "            ;;\n" +
-                "    esac\n" +
-                "done\n" +
+                "if [ \"$_bypass_ok\" -eq 0 ]; then\n" +
+                "    for arg in \"$@\"; do\n" +
+                "        case \"$arg\" in\n" +
+                "            -*)\n" +
+                "                ;;\n" +
+                "            *)\n" +
+                "                if is_protected_target \"$arg\"; then\n" +
+                "                    echo \"[Nuxora Security] Penghapusan '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                    exit 1\n" +
+                "                fi\n" +
+                "                ;;\n" +
+                "        esac\n" +
+                "    done\n" +
+                "fi\n" +
+                "\n" +
+                "if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && [ -f \"/usr/local/lib/nuxora_shizuku.sh\" ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "    _has_sz=0; _target=\"\"; _eo=0\n" +
+                "    for _a in \"$@\"; do\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*) continue ;; esac; fi\n" +
+                "        _target=\"$_a\"\n" +
+                "        if _nx_needs_shizuku_write \"$_a\"; then _has_sz=1; break; fi\n" +
+                "    done\n" +
+                "    if [ \"$_has_sz\" -eq 1 ] && [ -n \"$_target\" ]; then\n" +
+                "        _h=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_target\")\")\"\n" +
+                "        _nx_call --no-stdin --quiet-unauth exec -- /system/bin/sh -c 'command -v unlink >/dev/null 2>&1 && exec unlink \"$1\" || exec rm -f \"$1\"' _ \"$_h\"\n" +
+                "        _rc=$?\n" +
+                "        [ \"$_rc\" -ne 125 ] && exit $_rc\n" +
+                "    fi\n" +
+                "fi\n" +
                 "\n" +
                 "exec $REAL_UNLINK \"$@\"\n";
     }
@@ -809,53 +954,95 @@ public class ScriptGenerator {
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("find", "REAL_FIND") +
                 "\n" +
+                "_bypass_ok=0\n" +
                 "if check_bypass_or_expire \"$@\"; then\n" +
-                "    exec $REAL_FIND \"$@\"\n" +
+                "    _bypass_ok=1\n" +
                 "fi\n" +
                 "\n" +
-                "has_delete=0\n" +
-                "for arg in \"$@\"; do\n" +
-                "    case \"$arg\" in\n" +
-                "        -delete|-exec|-execdir|-ok|-okdir)\n" +
-                "            has_delete=1\n" +
-                "            break\n" +
-                "            ;;\n" +
-                "    esac\n" +
-                "done\n" +
-                "\n" +
-                "if [ \"$has_delete\" -eq 1 ]; then\n" +
-                "    is_destructive=0\n" +
+                "if [ \"$_bypass_ok\" -eq 0 ]; then\n" +
+                "    has_delete=0\n" +
                 "    for arg in \"$@\"; do\n" +
                 "        case \"$arg\" in\n" +
-                "            -delete|rm|*/rm|rmdir|*/rmdir|unlink|*/unlink|mv|*/mv|shred|*/shred|truncate|*/truncate|dd|*/dd|busybox|*/busybox)\n" +
-                "                is_destructive=1\n" +
+                "            -delete|-exec|-execdir|-ok|-okdir)\n" +
+                "                has_delete=1\n" +
                 "                break\n" +
                 "                ;;\n" +
                 "        esac\n" +
                 "    done\n" +
-                "    if [ \"$is_destructive\" -eq 1 ]; then\n" +
-                "        cur_pwd=\"$(pwd -P 2>/dev/null || pwd 2>/dev/null)\"\n" +
-                "        case \"$cur_pwd\" in\n" +
-                "            /|/root|/home/*)\n" +
-                "                echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                exit 1\n" +
-                "                ;;\n" +
-                "        esac\n" +
-                "        if is_protected_target \"$cur_pwd\"; then\n" +
-                "            echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "            exit 1\n" +
-                "        fi\n" +
+                "    if [ \"$has_delete\" -eq 1 ]; then\n" +
+                "        is_destructive=0\n" +
                 "        for arg in \"$@\"; do\n" +
                 "            case \"$arg\" in\n" +
-                "                -*) ;;\n" +
-                "                *)\n" +
-                "                    if is_protected_target \"$arg\"; then\n" +
-                "                        echo \"[Nuxora Security] Perintah find destruktif pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "                        exit 1\n" +
-                "                    fi\n" +
+                "                -delete|rm|*/rm|rmdir|*/rmdir|unlink|*/unlink|mv|*/mv|shred|*/shred|truncate|*/truncate|dd|*/dd|busybox|*/busybox)\n" +
+                "                    is_destructive=1\n" +
+                "                    break\n" +
                 "                    ;;\n" +
                 "            esac\n" +
                 "        done\n" +
+                "        if [ \"$is_destructive\" -eq 1 ]; then\n" +
+                "            cur_pwd=\"${NUXORA_SHIZUKU_PWD:-$(pwd -P 2>/dev/null || pwd 2>/dev/null)}\"\n" +
+                "            case \"$cur_pwd\" in\n" +
+                "                /|/root|/home/*)\n" +
+                "                    echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                    exit 1\n" +
+                "                    ;;\n" +
+                "            esac\n" +
+                "            if is_protected_target \"$cur_pwd\"; then\n" +
+                "                echo \"[Nuxora Security] Perintah find destruktif pada direktori '$cur_pwd' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                exit 1\n" +
+                "            fi\n" +
+                "            for arg in \"$@\"; do\n" +
+                "                case \"$arg\" in\n" +
+                "                    -*) ;;\n" +
+                "                    *)\n" +
+                "                        if is_protected_target \"$arg\"; then\n" +
+                "                            echo \"[Nuxora Security] Perintah find destruktif pada '$arg' DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "                            exit 1\n" +
+                "                        fi\n" +
+                "                        ;;\n" +
+                "                esac\n" +
+                "            done\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "fi\n" +
+                "\n" +
+                "if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && [ -f \"/usr/local/lib/nuxora_shizuku.sh\" ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "    _has_sz=0; _in_paths=1; _saw_path=0\n" +
+                "    for _a in \"$@\"; do\n" +
+                "        if [ \"$_in_paths\" -eq 1 ]; then\n" +
+                "            case \"$_a\" in\n" +
+                "                -*|'('|'!'|'\\(') _in_paths=0 ;;\n" +
+                "                *) _saw_path=1; if _nx_needs_shizuku_read \"$_a\"; then _has_sz=1; break; fi ;;\n" +
+                "            esac\n" +
+                "        fi\n" +
+                "    done\n" +
+                "    if [ \"$_saw_path\" -eq 0 ] && _nx_needs_shizuku_read \".\"; then\n" +
+                "        _has_sz=1\n" +
+                "    fi\n" +
+                "    if [ \"$_has_sz\" -eq 1 ]; then\n" +
+                "        (\n" +
+                "            _argc=$#; _i=0; _in_paths=1\n" +
+                "            while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "                _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "                if [ \"$_in_paths\" -eq 1 ]; then\n" +
+                "                    case \"$_a\" in\n" +
+                "                        -*|'('|'!'|'\\(') _in_paths=0; set -- \"$@\" \"$_a\" ;;\n" +
+                "                        *) set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\" ;;\n" +
+                "                    esac\n" +
+                "                else\n" +
+                "                    set -- \"$@\" \"$_a\"\n" +
+                "                fi\n" +
+                "            done\n" +
+                "            _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "            if [ -n \"$_hcwd\" ]; then\n" +
+                "                _nx_call --no-stdin --quiet-unauth -w \"$_hcwd\" exec -- find \"$@\"\n" +
+                "            else\n" +
+                "                _nx_call --no-stdin --quiet-unauth exec -- find \"$@\"\n" +
+                "            fi\n" +
+                "        )\n" +
+                "        _rc=$?\n" +
+                "        [ \"$_rc\" -ne 125 ] && exit $_rc\n" +
                 "    fi\n" +
                 "fi\n" +
                 "\n" +
@@ -899,25 +1086,95 @@ public class ScriptGenerator {
                 "# Nuxora Protected mv wrapper\n" +
                 getWrapperCommonHelpers() +
                 getRealBinaryFinder("mv", "REAL_MV") +
+                getRealBinaryFinder("rm", "REAL_RM_MV") +
                 "\n" +
+                "_bypass_ok=0\n" +
                 "if check_bypass_or_expire \"$@\"; then\n" +
-                "    exec $REAL_MV \"$@\"\n" +
+                "    _bypass_ok=1\n" +
                 "fi\n" +
                 "\n" +
-                "end_opts=0\n" +
-                "for arg in \"$@\"; do\n" +
-                "    if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
-                "        end_opts=1\n" +
-                "        continue\n" +
+                "if [ \"$_bypass_ok\" -eq 0 ]; then\n" +
+                "    end_opts=0\n" +
+                "    for arg in \"$@\"; do\n" +
+                "        if [ \"$end_opts\" -eq 0 ] && [ \"$arg\" = \"--\" ]; then\n" +
+                "            end_opts=1\n" +
+                "            continue\n" +
+                "        fi\n" +
+                "        if [ \"$end_opts\" -eq 0 ]; then\n" +
+                "            case \"$arg\" in -*) continue ;; esac\n" +
+                "        fi\n" +
+                "        if is_protected_target \"$arg\"; then\n" +
+                "            echo \"[Nuxora Security] Pemindahan/timpa '$arg' dengan mv DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
+                "            exit 1\n" +
+                "        fi\n" +
+                "    done\n" +
+                "fi\n" +
+                "\n" +
+                "if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && [ -f \"/usr/local/lib/nuxora_shizuku.sh\" ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "    _has_sz=0; _has_loc=0; _eo=0; _op_cnt=0; _dst=\"\"\n" +
+                "    for _a in \"$@\"; do\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then\n" +
+                "            case \"$_a\" in -*) continue ;; esac\n" +
+                "        fi\n" +
+                "        _op_cnt=$((_op_cnt + 1))\n" +
+                "        _dst=\"$_a\"\n" +
+                "        if _nx_needs_shizuku_write \"$_a\"; then _has_sz=1; else _has_loc=1; fi\n" +
+                "    done\n" +
+                "    if [ \"$_has_sz\" -eq 1 ] && [ \"$_has_loc\" -eq 0 ]; then\n" +
+                "        (\n" +
+                "            _argc=$#; _i=0; _eo=0\n" +
+                "            while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "                _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "                if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "                if [ \"$_eo\" -eq 0 ]; then\n" +
+                "                    case \"$_a\" in\n" +
+                "                        --force) set -- \"$@\" \"-f\"; continue ;;\n" +
+                "                        --no-clobber) set -- \"$@\" \"-n\"; continue ;;\n" +
+                "                        --interactive) set -- \"$@\" \"-i\"; continue ;;\n" +
+                "                        --verbose) set -- \"$@\" \"-v\"; continue ;;\n" +
+                "                        -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "                    esac\n" +
+                "                fi\n" +
+                "                set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "            done\n" +
+                "            _nx_call --no-stdin --quiet-unauth exec -- mv \"$@\"\n" +
+                "        )\n" +
+                "        _rc=$?\n" +
+                "        [ \"$_rc\" -ne 125 ] && exit $_rc\n" +
+                "    elif [ \"$_has_sz\" -eq 1 ] && [ \"$_has_loc\" -eq 1 ] && [ \"$_op_cnt\" -ge 2 ]; then\n" +
+                "        _dst_is_dir=0\n" +
+                "        if _nx_needs_shizuku_write \"$_dst\"; then\n" +
+                "            _hdst=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_dst\")\")\"\n" +
+                "            _nx_call --no-stdin --quiet-unauth test-dir \"$_hdst\" && _dst_is_dir=1\n" +
+                "        else\n" +
+                "            [ -d \"$_dst\" ] && _dst_is_dir=1\n" +
+                "        fi\n" +
+                "        if [ \"$_op_cnt\" -gt 2 ] && [ \"$_dst_is_dir\" -eq 0 ]; then\n" +
+                "            echo \"mv: target '$_dst' is not a directory\" >&2\n" +
+                "            exit 1\n" +
+                "        fi\n" +
+                "        _eo=0; _idx=0; _fail=0\n" +
+                "        for _src in \"$@\"; do\n" +
+                "            if [ \"$_eo\" -eq 0 ] && [ \"$_src\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "            if [ \"$_eo\" -eq 0 ]; then case \"$_src\" in -*) continue ;; esac; fi\n" +
+                "            _idx=$((_idx + 1))\n" +
+                "            [ \"$_idx\" -ge \"$_op_cnt\" ] && break\n" +
+                "            if /usr/local/bin/cp -r -- \"$_src\" \"$_dst\"; then\n" +
+                "                if _nx_needs_shizuku_write \"$_src\"; then\n" +
+                "                    _hsrc=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_src\")\")\"\n" +
+                "                    _nx_call --no-stdin --quiet-unauth exec -- rm -rf -- \"$_hsrc\" || _fail=1\n" +
+                "                else\n" +
+                "                    $REAL_RM_MV -rf -- \"$_src\" || _fail=1\n" +
+                "                fi\n" +
+                "            else\n" +
+                "                _fail=1\n" +
+                "            fi\n" +
+                "        done\n" +
+                "        exit $_fail\n" +
                 "    fi\n" +
-                "    if [ \"$end_opts\" -eq 0 ]; then\n" +
-                "        case \"$arg\" in -*) continue ;; esac\n" +
-                "    fi\n" +
-                "    if is_protected_target \"$arg\"; then\n" +
-                "        echo \"[Nuxora Security] Pemindahan/timpa '$arg' dengan mv DIBLOKIR untuk melindungi penyimpanan Android!\" >&2\n" +
-                "        exit 1\n" +
-                "    fi\n" +
-                "done\n" +
+                "fi\n" +
                 "\n" +
                 "exec $REAL_MV \"$@\"\n";
     }
@@ -1561,6 +1818,1064 @@ public class ScriptGenerator {
         setupStorageProtection(rootfsDir);
     }
 
+    private static void copyFileSimple(File src, File dst) throws IOException {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        try (FileInputStream fis = new FileInputStream(src);
+             FileOutputStream fos = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+            }
+        }
+    }
+
+    /**
+     * Installs Nuxora Shizuku Bridge client, shell library, virtual cd/pwd profile hook,
+     * shizuku/rish CLI commands, and transparent /usr/local/bin wrappers for PRoot sessions.
+     */
+    public static void setupShizukuIntegration(File rootfsDir, File hostShizukuClientBin) {
+        try {
+            File usrLocalBin = new File(rootfsDir, "usr/local/bin");
+            if (!usrLocalBin.exists()) usrLocalBin.mkdirs();
+            File usrLocalLib = new File(rootfsDir, "usr/local/lib");
+            if (!usrLocalLib.exists()) usrLocalLib.mkdirs();
+            File profileD = new File(rootfsDir, "etc/profile.d");
+            if (!profileD.exists()) profileD.mkdirs();
+
+            // 1. Copy static nuxora-shizuku C client into rootfs
+            if (hostShizukuClientBin != null && hostShizukuClientBin.exists() && hostShizukuClientBin.length() > 0) {
+                File dstClient = new File(usrLocalBin, "nuxora-shizuku");
+                if (!dstClient.exists() || dstClient.length() != hostShizukuClientBin.length()) {
+                    try {
+                        copyFileSimple(hostShizukuClientBin, dstClient);
+                        dstClient.setExecutable(true, false);
+                        dstClient.setReadable(true, false);
+                    } catch (IOException ignored) {}
+                } else {
+                    dstClient.setExecutable(true, false);
+                }
+            }
+
+            // 2. Write pure-Python fallback client implementing NXSZ v1
+            File pyClient = new File(usrLocalLib, "nuxora_shizuku_client.py");
+            writeFile(pyClient, getShizukuPythonClientContent());
+            pyClient.setExecutable(true, false);
+
+            // 3. Write shared POSIX helper library
+            File shLib = new File(usrLocalLib, "nuxora_shizuku.sh");
+            writeFile(shLib, getShizukuShellLibContent());
+            shLib.setReadable(true, false);
+
+            // 4. Write profile.d hook for virtual cd/pwd & prompt indicator
+            File shProfile = new File(profileD, "02-nuxora-shizuku.sh");
+            writeFile(shProfile, getShizukuProfileContent());
+            shProfile.setExecutable(true, false);
+
+            // Ensure non-login interactive bash also loads 02-nuxora-shizuku.sh
+            File bashrc = new File(rootfsDir, "etc/bash.bashrc");
+            if (bashrc.exists() && bashrc.isFile()) {
+                try {
+                    String content = DeviceUtils.readFileUtf8(bashrc);
+                    if (!content.contains("02-nuxora-shizuku.sh")) {
+                        String append = "\n# Nuxora Shizuku virtual cd/pwd hook\n" +
+                                "if [ -r /etc/profile.d/02-nuxora-shizuku.sh ]; then . /etc/profile.d/02-nuxora-shizuku.sh; fi\n";
+                        DeviceUtils.writeFileUtf8(bashrc, content + append);
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            // 5. Write shizuku & rish CLI commands
+            File shizukuCli = new File(usrLocalBin, "shizuku");
+            writeFile(shizukuCli, getShizukuCliContent(false));
+            shizukuCli.setExecutable(true, false);
+
+            File rishCli = new File(usrLocalBin, "rish");
+            writeFile(rishCli, getShizukuCliContent(true));
+            rishCli.setExecutable(true, false);
+
+            // 6. Write transparent /usr/local/bin wrappers (NEVER touch /bin/* or /usr/bin/*!)
+            String[][] wrapperDefs = new String[][]{
+                    {"ls", getShizukuLsWrapperContent()},
+                    {"dir", getShizukuSimpleReadWrapperContent("dir", "ls")},
+                    {"cat", getShizukuCatWrapperContent()},
+                    {"cp", getShizukuCpWrapperContent()},
+                    {"head", getShizukuOptPathWrapperContent("head", "-n|-c", "")},
+                    {"tail", getShizukuOptPathWrapperContent("tail", "-n|-c", "")},
+                    {"stat", getShizukuOptPathWrapperContent("stat", "-c", "")},
+                    {"du", getShizukuOptPathWrapperContent("du", "-d", "--summarize:-s|--human-readable:-h|--bytes:-b")},
+                    {"mkdir", getShizukuWriteWrapperContent("mkdir", "-m", "--parents:-p|--verbose:-v", false)},
+                    {"touch", getShizukuWriteWrapperContent("touch", "-t|-d|-r", "", false)},
+                    {"chmod", getShizukuWriteWrapperContent("chmod", "", "--recursive:-R|--verbose:-v", true)}
+            };
+            for (String[] def : wrapperDefs) {
+                File wf = new File(usrLocalBin, def[0]);
+                writeFile(wf, def[1]);
+                wf.setExecutable(true, false);
+            }
+
+            // 7. Editor wrappers only if editor exists in rootfs
+            String[] editors = new String[]{"nano", "vi", "vim"};
+            for (String ed : editors) {
+                if (new File(rootfsDir, "usr/bin/" + ed).exists() || new File(rootfsDir, "bin/" + ed).exists()) {
+                    File wf = new File(usrLocalBin, ed);
+                    writeFile(wf, getShizukuEditorWrapperContent(ed));
+                    wf.setExecutable(true, false);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String getShizukuPythonClientContent() {
+        return "#!/usr/bin/env python3\n" +
+                "# Nuxora Shizuku Bridge Fallback Client (NXSZ v1)\n" +
+                "import os, select, signal, socket, struct, sys\n" +
+                "\n" +
+                "MODE_MAP = {'exec': 1, 'test-dir': 2, 'read': 3, 'write': 4, 'ping': 5}\n" +
+                "\n" +
+                "def recv_exact(sock, n):\n" +
+                "    buf = bytearray()\n" +
+                "    while len(buf) < n:\n" +
+                "        chunk = sock.recv(n - len(buf))\n" +
+                "        if not chunk:\n" +
+                "            return None\n" +
+                "        buf.extend(chunk)\n" +
+                "    return bytes(buf)\n" +
+                "\n" +
+                "def main():\n" +
+                "    signal.signal(signal.SIGPIPE, signal.SIG_IGN)\n" +
+                "    args = sys.argv[1:]\n" +
+                "    no_stdin = False\n" +
+                "    quiet = False\n" +
+                "    cwd = ''\n" +
+                "    i = 0\n" +
+                "    while i < len(args):\n" +
+                "        a = args[i]\n" +
+                "        if a == '--version':\n" +
+                "            sys.stdout.write('nuxora-shizuku 1.7.1 (python)\\n')\n" +
+                "            return 0\n" +
+                "        elif a == '--no-stdin':\n" +
+                "            no_stdin = True; i += 1\n" +
+                "        elif a == '--quiet-unauth':\n" +
+                "            quiet = True; i += 1\n" +
+                "        elif a == '-w' and i + 1 < len(args):\n" +
+                "            cwd = args[i + 1]; i += 2\n" +
+                "        elif a == '--':\n" +
+                "            i += 1; break\n" +
+                "        else:\n" +
+                "            break\n" +
+                "    if i >= len(args) or args[i] not in MODE_MAP:\n" +
+                "        return 2\n" +
+                "    sub = args[i]; i += 1\n" +
+                "    if sub == 'exec' and i < len(args) and args[i] == '--':\n" +
+                "        i += 1\n" +
+                "    cmd_args = args[i:]\n" +
+                "    port_s = os.environ.get('NUXORA_SHIZUKU_PORT', '')\n" +
+                "    token = os.environ.get('NUXORA_SHIZUKU_TOKEN', '')\n" +
+                "    try:\n" +
+                "        port = int(port_s)\n" +
+                "    except Exception:\n" +
+                "        port = 0\n" +
+                "    if port < 1 or port > 65535 or not token:\n" +
+                "        if not quiet:\n" +
+                "            sys.stderr.write('nuxora-shizuku: Shizuku bridge environment is not active\\n')\n" +
+                "        return 125\n" +
+                "    try:\n" +
+                "        sock = socket.create_connection(('127.0.0.1', port), timeout=10)\n" +
+                "        sock.settimeout(None)\n" +
+                "    except OSError:\n" +
+                "        if not quiet:\n" +
+                "            sys.stderr.write('nuxora-shizuku: unable to connect to Shizuku bridge\\n')\n" +
+                "        return 125\n" +
+                "    tb = token.encode('utf-8')\n" +
+                "    cb = cwd.encode('utf-8')\n" +
+                "    pkt = bytearray(b'NXSZ' + struct.pack('>BBHHH', 1, MODE_MAP[sub], len(tb), len(cb), len(cmd_args)))\n" +
+                "    pkt.extend(tb); pkt.extend(cb)\n" +
+                "    for arg in cmd_args:\n" +
+                "        ab = arg.encode('utf-8')\n" +
+                "        pkt.extend(struct.pack('>I', len(ab)))\n" +
+                "        pkt.extend(ab)\n" +
+                "    sock.sendall(pkt)\n" +
+                "    forward_stdin = (sub in ('exec', 'write')) and not no_stdin\n" +
+                "    if not forward_stdin:\n" +
+                "        sock.sendall(b'I' + struct.pack('>I', 0))\n" +
+                "    stdin_open = forward_stdin\n" +
+                "    stdin_fd = sys.stdin.fileno()\n" +
+                "    out_fd = sys.stdout.fileno()\n" +
+                "    err_fd = sys.stderr.fileno()\n" +
+                "    exit_code = 125\n" +
+                "    try:\n" +
+                "        while True:\n" +
+                "            rfds = [sock, stdin_fd] if stdin_open else [sock]\n" +
+                "            ready, _, _ = select.select(rfds, [], [])\n" +
+                "            if stdin_open and stdin_fd in ready:\n" +
+                "                data = os.read(stdin_fd, 16384)\n" +
+                "                if data:\n" +
+                "                    sock.sendall(b'I' + struct.pack('>I', len(data)) + data)\n" +
+                "                else:\n" +
+                "                    stdin_open = False\n" +
+                "                    sock.sendall(b'I' + struct.pack('>I', 0))\n" +
+                "            if sock in ready:\n" +
+                "                hdr = recv_exact(sock, 5)\n" +
+                "                if not hdr:\n" +
+                "                    break\n" +
+                "                ftype = hdr[0:1]\n" +
+                "                flen = struct.unpack('>I', hdr[1:5])[0]\n" +
+                "                if ftype in (b'O', b'E'):\n" +
+                "                    payload = recv_exact(sock, flen) if flen else b''\n" +
+                "                    if payload is None:\n" +
+                "                        break\n" +
+                "                    tfd = out_fd if ftype == b'O' else err_fd\n" +
+                "                    view = memoryview(payload)\n" +
+                "                    written = 0\n" +
+                "                    while written < len(payload):\n" +
+                "                        try:\n" +
+                "                            n = os.write(tfd, view[written:])\n" +
+                "                        except BrokenPipeError:\n" +
+                "                            return 141\n" +
+                "                        written += n\n" +
+                "                elif ftype == b'X':\n" +
+                "                    if flen == 4:\n" +
+                "                        cbuf = recv_exact(sock, 4)\n" +
+                "                        if cbuf:\n" +
+                "                            exit_code = struct.unpack('>I', cbuf)[0] & 0xFF\n" +
+                "                    break\n" +
+                "                else:\n" +
+                "                    break\n" +
+                "    finally:\n" +
+                "        sock.close()\n" +
+                "    return exit_code\n" +
+                "\n" +
+                "if __name__ == '__main__':\n" +
+                "    sys.exit(main())\n";
+    }
+
+    private static String getShizukuShellLibContent() {
+        return "# Nuxora Shizuku Shell Library\n" +
+                "_nx_call() {\n" +
+                "    if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ] || [ -z \"${NUXORA_SHIZUKU_TOKEN:-}\" ]; then\n" +
+                "        return 125\n" +
+                "    fi\n" +
+                "    if [ -x /usr/local/bin/nuxora-shizuku ]; then\n" +
+                "        /usr/local/bin/nuxora-shizuku \"$@\"\n" +
+                "        return $?\n" +
+                "    fi\n" +
+                "    if [ -f /usr/local/lib/nuxora_shizuku_client.py ]; then\n" +
+                "        if [ -x /usr/bin/python3 ]; then\n" +
+                "            /usr/bin/python3 /usr/local/lib/nuxora_shizuku_client.py \"$@\"\n" +
+                "            return $?\n" +
+                "        elif command -v python3 >/dev/null 2>&1; then\n" +
+                "            python3 /usr/local/lib/nuxora_shizuku_client.py \"$@\"\n" +
+                "            return $?\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "    return 125\n" +
+                "}\n" +
+                "_nx_norm_path() {\n" +
+                "    _np_in=\"$1\"\n" +
+                "    _np_base=\"${2:-${NUXORA_SHIZUKU_PWD:-$PWD}}\"\n" +
+                "    case \"$_np_in\" in\n" +
+                "        \"\") printf '%s' \"$_np_base\"; return ;;\n" +
+                "        \"~\") _np_in=\"${HOME:-/root}\" ;;\n" +
+                "        \"~/\"*) _np_in=\"${HOME:-/root}/${_np_in#~/}\" ;;\n" +
+                "        /*) ;;\n" +
+                "        *) _np_in=\"${_np_base%/}/$_np_in\" ;;\n" +
+                "    esac\n" +
+                "    case \"$_np_in\" in\n" +
+                "        /root/sdcard) _np_in=\"/sdcard\" ;;\n" +
+                "        /root/sdcard/*) _np_in=\"/sdcard/${_np_in#/root/sdcard/}\" ;;\n" +
+                "        /home/*)\n" +
+                "            _np_rest=\"${_np_in#/home/}\"\n" +
+                "            _np_user=\"${_np_rest%%/*}\"\n" +
+                "            case \"$_np_rest\" in\n" +
+                "                \"$_np_user/sdcard\") _np_in=\"/sdcard\" ;;\n" +
+                "                \"$_np_user/sdcard/\"*) _np_in=\"/sdcard/${_np_rest#$_np_user/sdcard/}\" ;;\n" +
+                "            esac\n" +
+                "            ;;\n" +
+                "    esac\n" +
+                "    _np_out=\"\"\n" +
+                "    _np_old_ifs=\"$IFS\"\n" +
+                "    _np_noglob=0\n" +
+                "    case \"$-\" in *f*) _np_noglob=1 ;; esac\n" +
+                "    set -f\n" +
+                "    IFS=\"/\"\n" +
+                "    for _np_seg in $_np_in; do\n" +
+                "        case \"$_np_seg\" in\n" +
+                "            \"\"|\".\") continue ;;\n" +
+                "            \"..\")\n" +
+                "                case \"$_np_out\" in\n" +
+                "                    \"\") ;;\n" +
+                "                    */*) _np_out=\"${_np_out%/*}\" ;;\n" +
+                "                    *) _np_out=\"\" ;;\n" +
+                "                esac\n" +
+                "                ;;\n" +
+                "            *)\n" +
+                "                if [ -z \"$_np_out\" ]; then\n" +
+                "                    _np_out=\"/$_np_seg\"\n" +
+                "                else\n" +
+                "                    _np_out=\"$_np_out/$_np_seg\"\n" +
+                "                fi\n" +
+                "                ;;\n" +
+                "        esac\n" +
+                "    done\n" +
+                "    IFS=\"$_np_old_ifs\"\n" +
+                "    [ \"$_np_noglob\" -eq 0 ] && set +f\n" +
+                "    [ -z \"$_np_out\" ] && _np_out=\"/\"\n" +
+                "    printf '%s' \"$_np_out\"\n" +
+                "}\n" +
+                "_nx_to_host_path() {\n" +
+                "    _th_p=\"$1\"\n" +
+                "    case \"$_th_p\" in\n" +
+                "        /sdcard) printf '/storage/emulated/0' ;;\n" +
+                "        /sdcard/*) printf '/storage/emulated/0/%s' \"${_th_p#/sdcard/}\" ;;\n" +
+                "        /mnt/sdcard) printf '/storage/emulated/0' ;;\n" +
+                "        /mnt/sdcard/*) printf '/storage/emulated/0/%s' \"${_th_p#/mnt/sdcard/}\" ;;\n" +
+                "        /storage/self/primary) printf '/storage/emulated/0' ;;\n" +
+                "        /storage/self/primary/*) printf '/storage/emulated/0/%s' \"${_th_p#/storage/self/primary/}\" ;;\n" +
+                "        *) printf '%s' \"$_th_p\" ;;\n" +
+                "    esac\n" +
+                "}\n" +
+                "_nx_is_shizuku_forced_path() {\n" +
+                "    case \"$1\" in\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /mnt/sdcard/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /storage/emulated/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /storage/self/primary/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /storage/*/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Dd][Aa][Tt][Aa]/*|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Oo][Bb][Bb]/*|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]|\\\n" +
+                "        /data/media/0/[Aa][Nn][Dd][Rr][Oo][Ii][Dd]/[Ss][Aa][Nn][Dd][Bb][Oo][Xx]/*|\\\n" +
+                "        /data/local/tmp|/data/local/tmp/*|\\\n" +
+                "        /data/data|/data/data/*|\\\n" +
+                "        /data/user|/data/user/*)\n" +
+                "            return 0 ;;\n" +
+                "    esac\n" +
+                "    return 1\n" +
+                "}\n" +
+                "_nx_is_android_host_path() {\n" +
+                "    case \"$1\" in\n" +
+                "        /sdcard|/sdcard/*|/mnt/sdcard|/mnt/sdcard/*|/storage|/storage/*|\\\n" +
+                "        /data|/data/*|/system|/system/*|/vendor|/vendor/*|\\\n" +
+                "        /product|/product/*|/odm|/odm/*|/apex|/apex/*)\n" +
+                "            return 0 ;;\n" +
+                "    esac\n" +
+                "    return 1\n" +
+                "}\n" +
+                "_nx_needs_shizuku_read() {\n" +
+                "    [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] || return 1\n" +
+                "    _nr_norm=\"$(_nx_norm_path \"$1\")\"\n" +
+                "    if _nx_is_shizuku_forced_path \"$_nr_norm\"; then\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    if _nx_is_android_host_path \"$_nr_norm\"; then\n" +
+                "        if [ -n \"${NUXORA_SHIZUKU_PWD:-}\" ] || [ ! -r \"$_nr_norm\" ]; then\n" +
+                "            return 0\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "    return 1\n" +
+                "}\n" +
+                "_nx_needs_shizuku_write() {\n" +
+                "    [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] || return 1\n" +
+                "    _nw_norm=\"$(_nx_norm_path \"$1\")\"\n" +
+                "    if _nx_is_shizuku_forced_path \"$_nw_norm\"; then\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    if _nx_is_android_host_path \"$_nw_norm\"; then\n" +
+                "        if [ -n \"${NUXORA_SHIZUKU_PWD:-}\" ]; then\n" +
+                "            return 0\n" +
+                "        fi\n" +
+                "        if [ -e \"$_nw_norm\" ]; then\n" +
+                "            [ ! -w \"$_nw_norm\" ] && return 0\n" +
+                "        else\n" +
+                "            _nw_parent=\"${_nw_norm%/*}\"\n" +
+                "            [ -z \"$_nw_parent\" ] && _nw_parent=\"/\"\n" +
+                "            [ ! -w \"$_nw_parent\" ] && return 0\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "    return 1\n" +
+                "}\n" +
+                "_nx_host_cwd() {\n" +
+                "    if [ -n \"${NUXORA_SHIZUKU_PWD:-}\" ]; then\n" +
+                "        _nx_to_host_path \"$NUXORA_SHIZUKU_PWD\"\n" +
+                "    elif _nx_is_android_host_path \"$PWD\"; then\n" +
+                "        _nx_to_host_path \"$PWD\"\n" +
+                "    fi\n" +
+                "}\n" +
+                "_nx_find_real_bin() {\n" +
+                "    _fb_cmd=\"$1\"\n" +
+                "    if [ -x \"/usr/bin/$_fb_cmd\" ]; then\n" +
+                "        printf '/usr/bin/%s' \"$_fb_cmd\"\n" +
+                "    elif [ -x \"/bin/$_fb_cmd\" ]; then\n" +
+                "        printf '/bin/%s' \"$_fb_cmd\"\n" +
+                "    elif [ -x \"/bin/busybox\" ]; then\n" +
+                "        printf '/bin/busybox %s' \"$_fb_cmd\"\n" +
+                "    elif [ -x \"/usr/bin/busybox\" ]; then\n" +
+                "        printf '/usr/bin/busybox %s' \"$_fb_cmd\"\n" +
+                "    fi\n" +
+                "}\n";
+    }
+
+    private static String getShizukuProfileContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Virtual CWD (cd/pwd)\n" +
+                "if [ -r /usr/local/lib/nuxora_shizuku.sh ]; then\n" +
+                "    . /usr/local/lib/nuxora_shizuku.sh\n" +
+                "fi\n" +
+                "_nx_enter_virtual_pwd() {\n" +
+                "    _vp_dir=\"$1\"\n" +
+                "    if [ -z \"${NUXORA_SHIZUKU_PWD:-}\" ]; then\n" +
+                "        _NUXORA_ORIG_PS1=\"$PS1\"\n" +
+                "    fi\n" +
+                "    command cd \"$_vp_dir\" 2>/dev/null || true\n" +
+                "    export NUXORA_SHIZUKU_PWD=\"$_vp_dir\"\n" +
+                "    if [ -n \"${BASH_VERSION:-}\" ]; then\n" +
+                "        if [ \"$(id -u 2>/dev/null)\" = \"0\" ]; then\n" +
+                "            PS1=\"\\[\\033[01;33m\\][shizuku]\\[\\033[00m\\]:\\[\\033[01;36m\\]${_vp_dir}\\[\\033[00m\\]# \"\n" +
+                "        else\n" +
+                "            PS1=\"\\[\\033[01;33m\\][shizuku]\\[\\033[00m\\]:\\[\\033[01;36m\\]${_vp_dir}\\[\\033[00m\\]\\$ \"\n" +
+                "        fi\n" +
+                "    else\n" +
+                "        if [ \"$(id -u 2>/dev/null)\" = \"0\" ]; then\n" +
+                "            PS1=\"[shizuku]:${_vp_dir}# \"\n" +
+                "        else\n" +
+                "            PS1=\"[shizuku]:${_vp_dir}\\$ \"\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "}\n" +
+                "_nx_leave_virtual_pwd() {\n" +
+                "    if [ -n \"${NUXORA_SHIZUKU_PWD:-}\" ]; then\n" +
+                "        unset NUXORA_SHIZUKU_PWD\n" +
+                "        if [ -n \"${_NUXORA_ORIG_PS1+x}\" ]; then\n" +
+                "            PS1=\"$_NUXORA_ORIG_PS1\"\n" +
+                "            unset _NUXORA_ORIG_PS1\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "}\n" +
+                "cd() {\n" +
+                "    _cd_cur=\"${NUXORA_SHIZUKU_PWD:-$PWD}\"\n" +
+                "    _cd_flags=\"\"\n" +
+                "    while [ $# -gt 0 ]; do\n" +
+                "        case \"$1\" in\n" +
+                "            -L|-P) _cd_flags=\"$_cd_flags $1\"; shift ;;\n" +
+                "            --) shift; break ;;\n" +
+                "            *) break ;;\n" +
+                "        esac\n" +
+                "    done\n" +
+                "    if [ $# -eq 0 ]; then\n" +
+                "        _NUXORA_PREV_PWD=\"$_cd_cur\"\n" +
+                "        _nx_leave_virtual_pwd\n" +
+                "        command cd $_cd_flags \"${HOME:-/root}\"\n" +
+                "        return $?\n" +
+                "    fi\n" +
+                "    _cd_arg=\"$1\"\n" +
+                "    if [ \"$_cd_arg\" = \"-\" ]; then\n" +
+                "        if [ -z \"${_NUXORA_PREV_PWD:-}\" ]; then\n" +
+                "            echo \"cd: OLDPWD not set\" >&2\n" +
+                "            return 1\n" +
+                "        fi\n" +
+                "        _cd_arg=\"$_NUXORA_PREV_PWD\"\n" +
+                "    fi\n" +
+                "    if [ -n \"${NUXORA_SHIZUKU_PORT:-}\" ] && command -v _nx_norm_path >/dev/null 2>&1; then\n" +
+                "        _cd_target=\"$(_nx_norm_path \"$_cd_arg\" \"$_cd_cur\")\"\n" +
+                "        _cd_host=\"$(_nx_to_host_path \"$_cd_target\")\"\n" +
+                "        if _nx_is_shizuku_forced_path \"$_cd_target\"; then\n" +
+                "            _nx_call --no-stdin --quiet-unauth test-dir \"$_cd_host\"\n" +
+                "            _cd_rc=$?\n" +
+                "            if [ \"$_cd_rc\" -eq 0 ]; then\n" +
+                "                _NUXORA_PREV_PWD=\"$_cd_cur\"\n" +
+                "                _nx_enter_virtual_pwd \"$_cd_target\"\n" +
+                "                return 0\n" +
+                "            elif [ \"$_cd_rc\" -ne 125 ]; then\n" +
+                "                echo \"cd: $_cd_arg: No such file or directory\" >&2\n" +
+                "                return 1\n" +
+                "            fi\n" +
+                "        fi\n" +
+                "        if command cd $_cd_flags \"$_cd_target\" 2>/dev/null; then\n" +
+                "            _NUXORA_PREV_PWD=\"$_cd_cur\"\n" +
+                "            _nx_leave_virtual_pwd\n" +
+                "            return 0\n" +
+                "        fi\n" +
+                "        if _nx_is_android_host_path \"$_cd_target\"; then\n" +
+                "            _nx_call --no-stdin --quiet-unauth test-dir \"$_cd_host\"\n" +
+                "            if [ $? -eq 0 ]; then\n" +
+                "                _NUXORA_PREV_PWD=\"$_cd_cur\"\n" +
+                "                _nx_enter_virtual_pwd \"$_cd_target\"\n" +
+                "                return 0\n" +
+                "            fi\n" +
+                "        fi\n" +
+                "        command cd $_cd_flags \"$_cd_arg\"\n" +
+                "        return $?\n" +
+                "    fi\n" +
+                "    if command cd $_cd_flags \"$_cd_arg\"; then\n" +
+                "        _NUXORA_PREV_PWD=\"$_cd_cur\"\n" +
+                "        _nx_leave_virtual_pwd\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    return 1\n" +
+                "}\n" +
+                "pwd() {\n" +
+                "    if [ -n \"${NUXORA_SHIZUKU_PWD:-}\" ]; then\n" +
+                "        printf '%s\\n' \"$NUXORA_SHIZUKU_PWD\"\n" +
+                "        return 0\n" +
+                "    fi\n" +
+                "    command pwd \"$@\"\n" +
+                "}\n";
+    }
+
+    private static String getShizukuCliContent(boolean isRish) {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku CLI (" + (isRish ? "rish" : "shizuku") + ")\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "if [ $# -eq 0 ]; then\n" +
+                (isRish
+                        ? "    exec /usr/local/bin/shizuku shell\n"
+                        : "    _ping=\"$(_nx_call --no-stdin --quiet-unauth ping)\"\n" +
+                          "    _prc=$?\n" +
+                          "    if [ \"$_prc\" -eq 0 ]; then\n" +
+                          "        _uid=\"${_ping#uid=}\"\n" +
+                          "        if [ \"$_uid\" = \"0\" ]; then\n" +
+                          "            echo \"[Nuxora Shizuku] Status: AKTIF (Root • UID 0)\"\n" +
+                          "        else\n" +
+                          "            echo \"[Nuxora Shizuku] Status: AKTIF (ADB Shell • UID $_uid)\"\n" +
+                          "        fi\n" +
+                          "    else\n" +
+                          "        echo \"[Nuxora Shizuku] Status: BELUM AKTIF / TIDAK DIIZINKAN (buka Pengaturan -> Shizuku)\"\n" +
+                          "    fi\n" +
+                          "    echo \"Penggunaan:\"\n" +
+                          "    echo \"  shizuku <perintah> [arg...]   Jalankan perintah di konteks Shizuku\"\n" +
+                          "    echo \"  shizuku -c '<perintah>'       Jalankan string perintah shell Android\"\n" +
+                          "    echo \"  shizuku shell                 Masuk ke shell Android (Shizuku)\"\n" +
+                          "    exit $_prc\n") +
+                "fi\n" +
+                "if [ \"$1\" = \"shell\" ]; then\n" +
+                "    shift\n" +
+                "    _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "    if [ -n \"$_hcwd\" ]; then\n" +
+                "        _nx_call -w \"$_hcwd\" exec -- /system/bin/sh \"$@\"\n" +
+                "    else\n" +
+                "        _nx_call exec -- /system/bin/sh \"$@\"\n" +
+                "    fi\n" +
+                "    exit $?\n" +
+                "fi\n" +
+                "if [ \"$1\" = \"-c\" ]; then\n" +
+                "    shift\n" +
+                "    _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "    if [ -n \"$_hcwd\" ]; then\n" +
+                "        _nx_call -w \"$_hcwd\" exec -- /system/bin/sh -c \"$*\"\n" +
+                "    else\n" +
+                "        _nx_call exec -- /system/bin/sh -c \"$*\"\n" +
+                "    fi\n" +
+                "    exit $?\n" +
+                "fi\n" +
+                "_argc=$#; _i=0\n" +
+                "while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "    _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "    case \"$_a\" in\n" +
+                "        /root/sdcard|/root/sdcard/*|/home/*/sdcard|/home/*/sdcard/*|/sdcard|/sdcard/*|/mnt/sdcard|/mnt/sdcard/*|/storage/self/primary|/storage/self/primary/*)\n" +
+                "            _a=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\" ;;\n" +
+                "    esac\n" +
+                "    set -- \"$@\" \"$_a\"\n" +
+                "done\n" +
+                "_hcwd=\"$(_nx_host_cwd)\"\n" +
+                "if [ -n \"$_hcwd\" ]; then\n" +
+                "    _nx_call -w \"$_hcwd\" exec -- \"$@\"\n" +
+                "else\n" +
+                "    _nx_call exec -- \"$@\"\n" +
+                "fi\n" +
+                "exit $?\n";
+    }
+
+    private static String getShizukuLsWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (ls)\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_LS=\"$(_nx_find_real_bin ls)\"\n" +
+                "[ -n \"$REAL_LS\" ] || { echo \"ls tidak ditemukan\" >&2; exit 127; }\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ]; then\n" +
+                "    exec $REAL_LS \"$@\"\n" +
+                "fi\n" +
+                "_need=0; _saw_op=0; _eo=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then\n" +
+                "        case \"$_a\" in -*) continue ;; esac\n" +
+                "    fi\n" +
+                "    _saw_op=1\n" +
+                "    if _nx_needs_shizuku_read \"$_a\"; then _need=1; break; fi\n" +
+                "done\n" +
+                "if [ \"$_saw_op\" -eq 0 ] && _nx_needs_shizuku_read \".\"; then\n" +
+                "    _need=1\n" +
+                "fi\n" +
+                "if [ \"$_need\" -eq 0 ]; then\n" +
+                "    exec $REAL_LS \"$@\"\n" +
+                "fi\n" +
+                "(\n" +
+                "    _argc=$#; _i=0; _eo=0\n" +
+                "    while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "        _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then\n" +
+                "            case \"$_a\" in\n" +
+                "                --color|--color=*|--group-directories-first|--quoting-style=*|--time-style=*) continue ;;\n" +
+                "                --all) set -- \"$@\" \"-a\"; continue ;;\n" +
+                "                --almost-all) set -- \"$@\" \"-A\"; continue ;;\n" +
+                "                --human-readable) set -- \"$@\" \"-h\"; continue ;;\n" +
+                "                --recursive) set -- \"$@\" \"-R\"; continue ;;\n" +
+                "                -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "            esac\n" +
+                "        fi\n" +
+                "        set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "    done\n" +
+                "    _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "    if [ -n \"$_hcwd\" ]; then\n" +
+                "        _nx_call --no-stdin --quiet-unauth -w \"$_hcwd\" exec -- ls \"$@\"\n" +
+                "    else\n" +
+                "        _nx_call --no-stdin --quiet-unauth exec -- ls \"$@\"\n" +
+                "    fi\n" +
+                ")\n" +
+                "_rc=$?\n" +
+                "[ \"$_rc\" -eq 125 ] && exec $REAL_LS \"$@\"\n" +
+                "exit $_rc\n";
+    }
+
+    private static String getShizukuSimpleReadWrapperContent(String cmd, String targetAndroidCmd) {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (" + cmd + ")\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_BIN=\"$(_nx_find_real_bin " + cmd + ")\"\n" +
+                "[ -n \"$REAL_BIN\" ] || REAL_BIN=\"$(_nx_find_real_bin " + targetAndroidCmd + ")\"\n" +
+                "[ -n \"$REAL_BIN\" ] || { echo \"" + cmd + " tidak ditemukan\" >&2; exit 127; }\n" +
+                "exec /usr/local/bin/" + targetAndroidCmd + " \"$@\"\n";
+    }
+
+    private static String getShizukuCatWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (cat)\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_CAT=\"$(_nx_find_real_bin cat)\"\n" +
+                "[ -n \"$REAL_CAT\" ] || { echo \"cat tidak ditemukan\" >&2; exit 127; }\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ] || [ $# -eq 0 ]; then\n" +
+                "    exec $REAL_CAT \"$@\"\n" +
+                "fi\n" +
+                "_has_sz=0; _has_loc=0; _eo=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -|-) _has_loc=1; continue ;; -*) continue ;; esac; fi\n" +
+                "    if _nx_needs_shizuku_read \"$_a\"; then _has_sz=1; else _has_loc=1; fi\n" +
+                "done\n" +
+                "if [ \"$_has_sz\" -eq 0 ]; then\n" +
+                "    exec $REAL_CAT \"$@\"\n" +
+                "fi\n" +
+                "if [ \"$_has_loc\" -eq 0 ]; then\n" +
+                "    (\n" +
+                "        _argc=$#; _i=0; _eo=0; _has_flags=0\n" +
+                "        while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "            _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "            if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "            if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*) _has_flags=1; set -- \"$@\" \"$_a\"; continue ;; esac; fi\n" +
+                "            set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "        done\n" +
+                "        if [ \"$_has_flags\" -eq 0 ] && [ $# -eq 1 ]; then\n" +
+                "            _nx_call --no-stdin --quiet-unauth read \"$1\"\n" +
+                "        else\n" +
+                "            _nx_call --no-stdin --quiet-unauth exec -- cat \"$@\"\n" +
+                "        fi\n" +
+                "    )\n" +
+                "    _rc=$?\n" +
+                "    [ \"$_rc\" -eq 125 ] && exec $REAL_CAT \"$@\"\n" +
+                "    exit $_rc\n" +
+                "fi\n" +
+                "_eo=0; _fail=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then\n" +
+                "        case \"$_a\" in -) $REAL_CAT - || _fail=1; continue ;; -*) continue ;; esac\n" +
+                "    fi\n" +
+                "    if _nx_needs_shizuku_read \"$_a\"; then\n" +
+                "        _h=\"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "        _nx_call --no-stdin --quiet-unauth read \"$_h\" || _fail=1\n" +
+                "    else\n" +
+                "        $REAL_CAT \"$_a\" || _fail=1\n" +
+                "    fi\n" +
+                "done\n" +
+                "exit $_fail\n";
+    }
+
+    private static String getShizukuOptPathWrapperContent(String cmd, String valueFlagsPattern, String longFlagMap) {
+        StringBuilder mapCases = new StringBuilder();
+        if (longFlagMap != null && !longFlagMap.isEmpty()) {
+            for (String pair : longFlagMap.split("\\|")) {
+                int idx = pair.indexOf(':');
+                if (idx > 0) {
+                    mapCases.append("            ").append(pair.substring(0, idx))
+                            .append(") set -- \"$@\" \"").append(pair.substring(idx + 1)).append("\"; continue ;;\n");
+                }
+            }
+        }
+        String skipCase = (valueFlagsPattern != null && !valueFlagsPattern.isEmpty())
+                ? "        " + valueFlagsPattern + ") _skip=1; continue ;;\n"
+                : "";
+        String skipKeepCase = (valueFlagsPattern != null && !valueFlagsPattern.isEmpty())
+                ? "        " + valueFlagsPattern + ") _skip=1; set -- \"$@\" \"$_a\"; continue ;;\n"
+                : "";
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (" + cmd + ")\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_BIN=\"$(_nx_find_real_bin " + cmd + ")\"\n" +
+                "[ -n \"$REAL_BIN\" ] || { echo \"" + cmd + " tidak ditemukan\" >&2; exit 127; }\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ]; then\n" +
+                "    exec $REAL_BIN \"$@\"\n" +
+                "fi\n" +
+                "_need=0; _saw_op=0; _eo=0; _skip=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_skip\" -eq 1 ]; then _skip=0; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then\n" +
+                "        case \"$_a\" in\n" +
+                skipCase +
+                "            -*) continue ;;\n" +
+                "        esac\n" +
+                "    fi\n" +
+                "    _saw_op=1\n" +
+                "    if _nx_needs_shizuku_read \"$_a\"; then _need=1; break; fi\n" +
+                "done\n" +
+                ("du".equals(cmd) ? "if [ \"$_saw_op\" -eq 0 ] && _nx_needs_shizuku_read \".\"; then _need=1; fi\n" : "") +
+                "if [ \"$_need\" -eq 0 ]; then\n" +
+                "    exec $REAL_BIN \"$@\"\n" +
+                "fi\n" +
+                "(\n" +
+                "    _argc=$#; _i=0; _eo=0; _skip=0\n" +
+                "    while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "        _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "        if [ \"$_skip\" -eq 1 ]; then _skip=0; set -- \"$@\" \"$_a\"; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then\n" +
+                "            case \"$_a\" in\n" +
+                skipKeepCase +
+                mapCases +
+                "                -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "            esac\n" +
+                "        fi\n" +
+                "        set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "    done\n" +
+                "    _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "    if [ -n \"$_hcwd\" ]; then\n" +
+                "        _nx_call --no-stdin --quiet-unauth -w \"$_hcwd\" exec -- " + cmd + " \"$@\"\n" +
+                "    else\n" +
+                "        _nx_call --no-stdin --quiet-unauth exec -- " + cmd + " \"$@\"\n" +
+                "    fi\n" +
+                ")\n" +
+                "_rc=$?\n" +
+                "[ \"$_rc\" -eq 125 ] && exec $REAL_BIN \"$@\"\n" +
+                "exit $_rc\n";
+    }
+
+    private static String getShizukuWriteWrapperContent(String cmd, String valueFlagsPattern, String longFlagMap, boolean skipFirstOperand) {
+        StringBuilder mapCases = new StringBuilder();
+        if (longFlagMap != null && !longFlagMap.isEmpty()) {
+            for (String pair : longFlagMap.split("\\|")) {
+                int idx = pair.indexOf(':');
+                if (idx > 0) {
+                    mapCases.append("            ").append(pair.substring(0, idx))
+                            .append(") set -- \"$@\" \"").append(pair.substring(idx + 1)).append("\"; continue ;;\n");
+                }
+            }
+        }
+        String skipCase = (valueFlagsPattern != null && !valueFlagsPattern.isEmpty())
+                ? "        " + valueFlagsPattern + ") _skip=1; continue ;;\n"
+                : "";
+        String skipKeepCase = (valueFlagsPattern != null && !valueFlagsPattern.isEmpty())
+                ? "        " + valueFlagsPattern + ") _skip=1; set -- \"$@\" \"$_a\"; continue ;;\n"
+                : "";
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (" + cmd + ")\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_BIN=\"$(_nx_find_real_bin " + cmd + ")\"\n" +
+                "[ -n \"$REAL_BIN\" ] || { echo \"" + cmd + " tidak ditemukan\" >&2; exit 127; }\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ]; then\n" +
+                "    exec $REAL_BIN \"$@\"\n" +
+                "fi\n" +
+                "_need=0; _eo=0; _skip=0; _op_i=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_skip\" -eq 1 ]; then _skip=0; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then\n" +
+                "        case \"$_a\" in\n" +
+                skipCase +
+                "            -*) continue ;;\n" +
+                "        esac\n" +
+                "    fi\n" +
+                "    _op_i=$((_op_i + 1))\n" +
+                (skipFirstOperand ? "    if [ \"$_op_i\" -eq 1 ]; then continue; fi\n" : "") +
+                "    if _nx_needs_shizuku_write \"$_a\"; then _need=1; break; fi\n" +
+                "done\n" +
+                "if [ \"$_need\" -eq 0 ]; then\n" +
+                "    exec $REAL_BIN \"$@\"\n" +
+                "fi\n" +
+                "(\n" +
+                "    _argc=$#; _i=0; _eo=0; _skip=0; _op_i=0\n" +
+                "    while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "        _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "        if [ \"$_skip\" -eq 1 ]; then _skip=0; set -- \"$@\" \"$_a\"; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "        if [ \"$_eo\" -eq 0 ]; then\n" +
+                "            case \"$_a\" in\n" +
+                skipKeepCase +
+                mapCases +
+                "                -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "            esac\n" +
+                "        fi\n" +
+                "        _op_i=$((_op_i + 1))\n" +
+                (skipFirstOperand ? "        if [ \"$_op_i\" -eq 1 ]; then set -- \"$@\" \"$_a\"; continue; fi\n" : "") +
+                "        set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "    done\n" +
+                "    _hcwd=\"$(_nx_host_cwd)\"\n" +
+                "    if [ -n \"$_hcwd\" ]; then\n" +
+                "        _nx_call --no-stdin --quiet-unauth -w \"$_hcwd\" exec -- " + cmd + " \"$@\"\n" +
+                "    else\n" +
+                "        _nx_call --no-stdin --quiet-unauth exec -- " + cmd + " \"$@\"\n" +
+                "    fi\n" +
+                ")\n" +
+                "_rc=$?\n" +
+                "[ \"$_rc\" -eq 125 ] && exec $REAL_BIN \"$@\"\n" +
+                "exit $_rc\n";
+    }
+
+    private static String getShizukuCpWrapperContent() {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (cp)\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_CP=\"$(_nx_find_real_bin cp)\"\n" +
+                "[ -n \"$REAL_CP\" ] || { echo \"cp tidak ditemukan\" >&2; exit 127; }\n" +
+                "REAL_TAR=\"$(_nx_find_real_bin tar)\"\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ]; then\n" +
+                "    exec $REAL_CP \"$@\"\n" +
+                "fi\n" +
+                "_has_sz=0; _has_loc=0; _eo=0; _op_cnt=0; _recursive=0; _dst=\"\"\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then\n" +
+                "        case \"$_a\" in\n" +
+                "            --recursive|--archive) _recursive=1; continue ;;\n" +
+                "            -*[rRaA]*) _recursive=1; continue ;;\n" +
+                "            -*) continue ;;\n" +
+                "        esac\n" +
+                "    fi\n" +
+                "    _op_cnt=$((_op_cnt + 1))\n" +
+                "    _dst=\"$_a\"\n" +
+                "done\n" +
+                "if [ \"$_op_cnt\" -lt 2 ]; then\n" +
+                "    exec $REAL_CP \"$@\"\n" +
+                "fi\n" +
+                "_eo=0; _idx=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*) continue ;; esac; fi\n" +
+                "    _idx=$((_idx + 1))\n" +
+                "    if [ \"$_idx\" -eq \"$_op_cnt\" ]; then\n" +
+                "        if _nx_needs_shizuku_write \"$_a\"; then _has_sz=1; else _has_loc=1; fi\n" +
+                "    else\n" +
+                "        if _nx_needs_shizuku_read \"$_a\"; then _has_sz=1; else _has_loc=1; fi\n" +
+                "    fi\n" +
+                "done\n" +
+                "if [ \"$_has_sz\" -eq 0 ]; then\n" +
+                "    exec $REAL_CP \"$@\"\n" +
+                "fi\n" +
+                "if [ \"$_has_loc\" -eq 0 ]; then\n" +
+                "    (\n" +
+                "        _argc=$#; _i=0; _eo=0\n" +
+                "        while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "            _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "            if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; set -- \"$@\" \"--\"; continue; fi\n" +
+                "            if [ \"$_eo\" -eq 0 ]; then\n" +
+                "                case \"$_a\" in\n" +
+                "                    --recursive) set -- \"$@\" \"-r\"; continue ;;\n" +
+                "                    --archive) set -- \"$@\" \"-a\"; continue ;;\n" +
+                "                    --force) set -- \"$@\" \"-f\"; continue ;;\n" +
+                "                    --verbose) set -- \"$@\" \"-v\"; continue ;;\n" +
+                "                    --preserve*) set -- \"$@\" \"-p\"; continue ;;\n" +
+                "                    -*) set -- \"$@\" \"$_a\"; continue ;;\n" +
+                "                esac\n" +
+                "            fi\n" +
+                "            set -- \"$@\" \"$(_nx_to_host_path \"$(_nx_norm_path \"$_a\")\")\"\n" +
+                "        done\n" +
+                "        _nx_call --no-stdin --quiet-unauth exec -- cp \"$@\"\n" +
+                "    )\n" +
+                "    _rc=$?\n" +
+                "    [ \"$_rc\" -eq 125 ] && exec $REAL_CP \"$@\"\n" +
+                "    exit $_rc\n" +
+                "fi\n" +
+                "# Cross-boundary copy (Linux <-> Shizuku) via streaming IPC\n" +
+                "_dst_sz=0; _dst_is_dir=0\n" +
+                "_dst_norm=\"$(_nx_norm_path \"$_dst\")\"\n" +
+                "_dst_host=\"$(_nx_to_host_path \"$_dst_norm\")\"\n" +
+                "if _nx_needs_shizuku_write \"$_dst\"; then\n" +
+                "    _dst_sz=1\n" +
+                "    _nx_call --no-stdin --quiet-unauth test-dir \"$_dst_host\" && _dst_is_dir=1\n" +
+                "else\n" +
+                "    [ -d \"$_dst\" ] && _dst_is_dir=1\n" +
+                "fi\n" +
+                "if [ \"$_op_cnt\" -gt 2 ] && [ \"$_dst_is_dir\" -eq 0 ]; then\n" +
+                "    echo \"cp: target '$_dst' is not a directory\" >&2\n" +
+                "    exit 1\n" +
+                "fi\n" +
+                "_eo=0; _idx=0; _fail=0\n" +
+                "for _src in \"$@\"; do\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_src\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then case \"$_src\" in -*) continue ;; esac; fi\n" +
+                "    _idx=$((_idx + 1))\n" +
+                "    [ \"$_idx\" -ge \"$_op_cnt\" ] && break\n" +
+                "    _src_norm=\"$(_nx_norm_path \"$_src\")\"\n" +
+                "    _src_host=\"$(_nx_to_host_path \"$_src_norm\")\"\n" +
+                "    _base=\"${_src_norm%/}\"; _base=\"${_base##*/}\"\n" +
+                "    [ -z \"$_base\" ] && _base=\"copied\"\n" +
+                "    _src_sz=0; _src_is_dir=0\n" +
+                "    if _nx_needs_shizuku_read \"$_src\"; then\n" +
+                "        _src_sz=1\n" +
+                "        _nx_call --no-stdin --quiet-unauth test-dir \"$_src_host\" && _src_is_dir=1\n" +
+                "    else\n" +
+                "        [ -d \"$_src\" ] && _src_is_dir=1\n" +
+                "    fi\n" +
+                "    if [ \"$_src_is_dir\" -eq 1 ]; then\n" +
+                "        if [ \"$_recursive\" -eq 0 ]; then\n" +
+                "            echo \"cp: -r not specified; omitting directory '$_src'\" >&2\n" +
+                "            _fail=1; continue\n" +
+                "        fi\n" +
+                "        [ -n \"$REAL_TAR\" ] || { echo \"cp: tar diperlukan untuk menyalin direktori lintas Shizuku\" >&2; _fail=1; continue; }\n" +
+                "        if [ \"$_src_sz\" -eq 1 ] && [ \"$_dst_sz\" -eq 0 ]; then\n" +
+                "            if [ \"$_dst_is_dir\" -eq 1 ]; then\n" +
+                "                _sparent=\"${_src_host%/*}\"; [ -z \"$_sparent\" ] && _sparent=\"/\"\n" +
+                "                _nx_call --no-stdin --quiet-unauth exec -- tar -C \"$_sparent\" -cf - \"$_base\" | $REAL_TAR -C \"$_dst\" -xf - || _fail=1\n" +
+                "            else\n" +
+                "                mkdir -p \"$_dst\" || { _fail=1; continue; }\n" +
+                "                _nx_call --no-stdin --quiet-unauth exec -- tar -C \"$_src_host\" -cf - . | $REAL_TAR -C \"$_dst\" -xf - || _fail=1\n" +
+                "            fi\n" +
+                "        elif [ \"$_src_sz\" -eq 0 ] && [ \"$_dst_sz\" -eq 1 ]; then\n" +
+                "            if [ \"$_dst_is_dir\" -eq 1 ]; then\n" +
+                "                _sparent=\"${_src_norm%/*}\"; [ -z \"$_sparent\" ] && _sparent=\"/\"\n" +
+                "                $REAL_TAR -C \"$_sparent\" -cf - \"$_base\" | _nx_call --quiet-unauth exec -- tar -C \"$_dst_host\" -xf - || _fail=1\n" +
+                "            else\n" +
+                "                _nx_call --no-stdin --quiet-unauth exec -- mkdir -p \"$_dst_host\" || { _fail=1; continue; }\n" +
+                "                $REAL_TAR -C \"$_src_norm\" -cf - . | _nx_call --quiet-unauth exec -- tar -C \"$_dst_host\" -xf - || _fail=1\n" +
+                "            fi\n" +
+                "        else\n" +
+                "            $REAL_CP -r -- \"$_src\" \"$_dst\" || _fail=1\n" +
+                "        fi\n" +
+                "    else\n" +
+                "        if [ \"$_src_sz\" -eq 1 ] && [ \"$_dst_sz\" -eq 0 ]; then\n" +
+                "            _out=\"$_dst\"\n" +
+                "            [ \"$_dst_is_dir\" -eq 1 ] && _out=\"${_dst%/}/$_base\"\n" +
+                "            _existed=0; [ -e \"$_out\" ] && _existed=1\n" +
+                "            if ! _nx_call --no-stdin --quiet-unauth read \"$_src_host\" > \"$_out\"; then\n" +
+                "                [ \"$_existed\" -eq 0 ] && rm -f \"$_out\" 2>/dev/null || true\n" +
+                "                _fail=1\n" +
+                "            fi\n" +
+                "        elif [ \"$_src_sz\" -eq 0 ] && [ \"$_dst_sz\" -eq 1 ]; then\n" +
+                "            _hout=\"$_dst_host\"\n" +
+                "            [ \"$_dst_is_dir\" -eq 1 ] && _hout=\"${_dst_host%/}/$_base\"\n" +
+                "            _nx_call --quiet-unauth write \"$_hout\" < \"$_src\" || _fail=1\n" +
+                "        else\n" +
+                "            $REAL_CP -- \"$_src\" \"$_dst\" || _fail=1\n" +
+                "        fi\n" +
+                "    fi\n" +
+                "done\n" +
+                "exit $_fail\n";
+    }
+
+    private static String getShizukuEditorWrapperContent(String editor) {
+        return "#!/bin/sh\n" +
+                "# Nuxora Shizuku Wrapper (" + editor + ")\n" +
+                ". /usr/local/lib/nuxora_shizuku.sh\n" +
+                "REAL_ED=\"$(_nx_find_real_bin " + editor + ")\"\n" +
+                "[ -n \"$REAL_ED\" ] || { echo \"" + editor + " tidak ditemukan\" >&2; exit 127; }\n" +
+                "if [ -z \"${NUXORA_SHIZUKU_PORT:-}\" ] || [ $# -eq 0 ]; then\n" +
+                "    exec $REAL_ED \"$@\"\n" +
+                "fi\n" +
+                "_target=\"\"; _tidx=0; _eo=0; _cur=0; _sz_count=0\n" +
+                "for _a in \"$@\"; do\n" +
+                "    _cur=$((_cur + 1))\n" +
+                "    if [ \"$_eo\" -eq 0 ] && [ \"$_a\" = \"--\" ]; then _eo=1; continue; fi\n" +
+                "    if [ \"$_eo\" -eq 0 ]; then case \"$_a\" in -*|+/*) continue ;; esac; fi\n" +
+                "    if _nx_needs_shizuku_write \"$_a\"; then\n" +
+                "        _sz_count=$((_sz_count + 1))\n" +
+                "        if [ \"$_sz_count\" -eq 1 ]; then _target=\"$_a\"; _tidx=$_cur; fi\n" +
+                "    fi\n" +
+                "done\n" +
+                "if [ \"$_sz_count\" -ne 1 ]; then\n" +
+                "    exec $REAL_ED \"$@\"\n" +
+                "fi\n" +
+                "_tnorm=\"$(_nx_norm_path \"$_target\")\"\n" +
+                "_thost=\"$(_nx_to_host_path \"$_tnorm\")\"\n" +
+                "_base=\"${_tnorm##*/}\"; [ -z \"$_base\" ] && _base=\"file\"\n" +
+                "_tmp=\"/tmp/.nuxora_edit_$$_${_base}\"\n" +
+                "trap 'rm -f \"$_tmp\" 2>/dev/null || true' EXIT INT TERM\n" +
+                "_existed=0\n" +
+                "if _nx_call --no-stdin --quiet-unauth read \"$_thost\" > \"$_tmp\" 2>/dev/null; then\n" +
+                "    _existed=1\n" +
+                "else\n" +
+                "    _rc=$?\n" +
+                "    if [ \"$_rc\" -eq 125 ]; then\n" +
+                "        rm -f \"$_tmp\" 2>/dev/null || true\n" +
+                "        trap - EXIT INT TERM\n" +
+                "        exec $REAL_ED \"$@\"\n" +
+                "    fi\n" +
+                "    : > \"$_tmp\"\n" +
+                "fi\n" +
+                "_before=\"\"\n" +
+                "if command -v cksum >/dev/null 2>&1; then _before=\"$(cksum \"$_tmp\" 2>/dev/null)\"; fi\n" +
+                "_argc=$#; _i=0\n" +
+                "while [ \"$_i\" -lt \"$_argc\" ]; do\n" +
+                "    _i=$((_i + 1)); _a=\"$1\"; shift\n" +
+                "    if [ \"$_i\" -eq \"$_tidx\" ]; then\n" +
+                "        set -- \"$@\" \"$_tmp\"\n" +
+                "    else\n" +
+                "        set -- \"$@\" \"$_a\"\n" +
+                "    fi\n" +
+                "done\n" +
+                "$REAL_ED \"$@\"\n" +
+                "_ed_rc=$?\n" +
+                "_after=\"\"\n" +
+                "if command -v cksum >/dev/null 2>&1; then _after=\"$(cksum \"$_tmp\" 2>/dev/null)\"; fi\n" +
+                "if [ \"$_before\" != \"$_after\" ] || { [ \"$_existed\" -eq 0 ] && [ -s \"$_tmp\" ]; }; then\n" +
+                "    if ! _nx_call --quiet-unauth write \"$_thost\" < \"$_tmp\"; then\n" +
+                "        echo \"[Nuxora Shizuku] Gagal menyimpan perubahan ke '$_target'.\" >&2\n" +
+                "        _ed_rc=1\n" +
+                "    fi\n" +
+                "fi\n" +
+                "rm -f \"$_tmp\" 2>/dev/null || true\n" +
+                "trap - EXIT INT TERM\n" +
+                "exit $_ed_rc\n";
+    }
+
     /**
      * Prepares helper scripts and welcome profile inside the distro
      */
@@ -1736,8 +3051,17 @@ public class ScriptGenerator {
         setupExtrasScript(rootfsDir, false);
         setupProtectedRm(rootfsDir);
         setupSudoWrapper(rootfsDir);
+        setupShizukuIntegration(rootfsDir, prootManager.getShizukuClientExecutable());
         setSdcardDeleteBypass(rootfsDir, distro.isBypassSdcardProtection(), distro.getBypassLastActivityAt());
         setAllowedSdcardFolders(rootfsDir, distro.getAllowedSdcardFolders());
+        int shizukuBridgePort = -1;
+        String shizukuBridgeToken = "";
+        try {
+            ShizukuBridgeServer bridge = ShizukuBridgeServer.getInstance();
+            bridge.ensureStarted();
+            shizukuBridgePort = bridge.getPort();
+            shizukuBridgeToken = bridge.getToken();
+        } catch (IOException ignored) {}
         File internalBinDir = prootManager.getBinDir();
         File script = new File(internalBinDir, "start_" + distro.getId() + ".sh");
 
@@ -1953,6 +3277,10 @@ public class ScriptGenerator {
         sb.append("      SHELL=\"$TARGET_SHELL\" \\\n");
         sb.append("      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
         sb.append("      PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
+        if (shizukuBridgePort > 0 && shizukuBridgeToken != null && !shizukuBridgeToken.isEmpty()) {
+            sb.append("      NUXORA_SHIZUKU_PORT=\"").append(shizukuBridgePort).append("\" \\\n");
+            sb.append("      NUXORA_SHIZUKU_TOKEN=\"").append(shizukuBridgeToken).append("\" \\\n");
+        }
         sb.append("      TERM=xterm-256color \\\n");
         sb.append("      LANG=C.UTF-8 \\\n");
         sb.append("      \"$TARGET_SHELL\" -l\n");
@@ -1960,6 +3288,9 @@ public class ScriptGenerator {
         sb.append("    export HOME=\"$LOGIN_HOME\" USER=\"$LOGIN_USER\" LOGNAME=\"$LOGIN_USER\" SHELL=\"$TARGET_SHELL\"\n");
         sb.append("    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
         sb.append("    export PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8\n");
+        if (shizukuBridgePort > 0 && shizukuBridgeToken != null && !shizukuBridgeToken.isEmpty()) {
+            sb.append("    export NUXORA_SHIZUKU_PORT=\"").append(shizukuBridgePort).append("\" NUXORA_SHIZUKU_TOKEN=\"").append(shizukuBridgeToken).append("\"\n");
+        }
         sb.append("    exec \"$PROOT\" \\\n");
         sb.append("      --kill-on-exit \\\n");
         sb.append("      --link2symlink \\\n");
@@ -2170,6 +3501,15 @@ public class ScriptGenerator {
      * Generate PRoot execution script to run a one-off command non-interactively
      */
     public static File createProotCommandScript(PRootManager prootManager, File rootfsDir, String command) throws IOException {
+        setupShizukuIntegration(rootfsDir, prootManager.getShizukuClientExecutable());
+        int shizukuBridgePort = -1;
+        String shizukuBridgeToken = "";
+        try {
+            ShizukuBridgeServer bridge = ShizukuBridgeServer.getInstance();
+            bridge.ensureStarted();
+            shizukuBridgePort = bridge.getPort();
+            shizukuBridgeToken = bridge.getToken();
+        } catch (IOException ignored) {}
         File internalBinDir = prootManager.getBinDir();
         File script = new File(internalBinDir, "exec_proot_cmd.sh");
 
@@ -2269,6 +3609,10 @@ public class ScriptGenerator {
         sb.append("      SHELL=\"$TARGET_SHELL\" \\\n");
         sb.append("      PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \\\n");
         sb.append("      PYTHONPATH=/usr/local/lib/nuxora_python \\\n");
+        if (shizukuBridgePort > 0 && shizukuBridgeToken != null && !shizukuBridgeToken.isEmpty()) {
+            sb.append("      NUXORA_SHIZUKU_PORT=\"").append(shizukuBridgePort).append("\" \\\n");
+            sb.append("      NUXORA_SHIZUKU_TOKEN=\"").append(shizukuBridgeToken).append("\" \\\n");
+        }
         sb.append("      TERM=xterm-256color \\\n");
         sb.append("      LANG=C.UTF-8 \\\n");
         sb.append("      \"$TARGET_SHELL\" -c \"").append(command.replace("\"", "\\\"")).append("\"\n");
@@ -2276,6 +3620,9 @@ public class ScriptGenerator {
         sb.append("    export HOME=/root USER=root LOGNAME=root SHELL=\"$TARGET_SHELL\"\n");
         sb.append("    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n");
         sb.append("    export PYTHONPATH=/usr/local/lib/nuxora_python TERM=xterm-256color LANG=C.UTF-8\n");
+        if (shizukuBridgePort > 0 && shizukuBridgeToken != null && !shizukuBridgeToken.isEmpty()) {
+            sb.append("    export NUXORA_SHIZUKU_PORT=\"").append(shizukuBridgePort).append("\" NUXORA_SHIZUKU_TOKEN=\"").append(shizukuBridgeToken).append("\"\n");
+        }
         sb.append("    exec \"$PROOT\" \\\n");
         sb.append("      --kill-on-exit \\\n");
         sb.append("      --link2symlink \\\n");

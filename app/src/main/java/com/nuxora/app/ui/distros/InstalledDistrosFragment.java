@@ -525,46 +525,115 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
         ScriptGenerator.setAllowedSdcardFolders(new File(distro.getRootfsPath()), serialized);
     }
 
+    private boolean isShizukuRestrictedRelativePath(String relativeSubPath) {
+        if (relativeSubPath == null || relativeSubPath.isEmpty()) {
+            return false;
+        }
+        String lower = relativeSubPath.toLowerCase(java.util.Locale.ROOT);
+        while (lower.startsWith("/")) lower = lower.substring(1);
+        while (lower.endsWith("/")) lower = lower.substring(0, lower.length() - 1);
+        return lower.equals("android/data") || lower.startsWith("android/data/")
+                || lower.equals("android/obb") || lower.startsWith("android/obb/")
+                || lower.equals("android/sandbox") || lower.startsWith("android/sandbox/");
+    }
+
     private void showSdcardFolderBrowser(InstalledDistro distro, String relativeSubPath, Runnable onUpdated) {
         Context ctx = requireContext();
         File sdRoot = new File("/storage/emulated/0");
         if (!sdRoot.exists() || !sdRoot.canRead()) {
             sdRoot = new File("/sdcard");
         }
-        File currentDir = (relativeSubPath == null || relativeSubPath.isEmpty())
-                ? sdRoot
-                : new File(sdRoot, relativeSubPath);
+        final String safeRel = relativeSubPath == null ? "" : relativeSubPath;
+        final File currentDir = safeRel.isEmpty() ? sdRoot : new File(sdRoot, safeRel);
 
-        if (!currentDir.exists() || !currentDir.canRead()) {
-            Toast.makeText(ctx, "Tidak dapat membaca /sdcard. Pastikan izin penyimpanan sudah diberikan atau gunakan '+ Path Manual'.", Toast.LENGTH_LONG).show();
-            showAddManualSdcardFolderDialog(distro, onUpdated);
-            return;
-        }
+        boolean shizukuReady = com.nuxora.app.utils.ShizukuHelper.hasShizukuPermission();
+        boolean restricted = isShizukuRestrictedRelativePath(safeRel);
+        File[] nativeChildren = null;
+        boolean needShizuku = false;
 
-        File[] children = currentDir.listFiles();
-        if (children == null) {
-            Toast.makeText(ctx, "Tidak dapat membaca /sdcard. Pastikan izin penyimpanan sudah diberikan atau gunakan '+ Path Manual'.", Toast.LENGTH_LONG).show();
-            showAddManualSdcardFolderDialog(distro, onUpdated);
-            return;
-        }
-        List<File> subDirs = new ArrayList<>();
-        for (File f : children) {
-            if (f.isDirectory() && !f.getName().startsWith(".")) {
-                subDirs.add(f);
+        if (shizukuReady && (restricted || !currentDir.canRead())) {
+            needShizuku = true;
+        } else {
+            nativeChildren = currentDir.listFiles();
+            if (shizukuReady && nativeChildren == null) {
+                needShizuku = true;
             }
         }
-        subDirs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
 
+        if (needShizuku) {
+            Toast.makeText(ctx, "Membaca folder via Shizuku…", Toast.LENGTH_SHORT).show();
+            final String hostPath = currentDir.getAbsolutePath();
+            final File[] fallbackChildren = nativeChildren;
+            new Thread(() -> {
+                List<String> shizukuDirs = com.nuxora.app.utils.ShizukuHelper.listSubdirectoriesViaShizuku(hostPath);
+                if (!isAdded()) return;
+                requireActivity().runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    if (shizukuDirs != null) {
+                        List<String> filtered = new ArrayList<>();
+                        for (String name : shizukuDirs) {
+                            if (!name.startsWith(".")) {
+                                filtered.add(name);
+                            }
+                        }
+                        showSdcardFolderBrowserDialog(distro, safeRel, filtered, true, onUpdated);
+                    } else if (fallbackChildren != null) {
+                        showSdcardFolderBrowserDialog(distro, safeRel, extractDirNames(fallbackChildren), false, onUpdated);
+                    } else {
+                        Toast.makeText(requireContext(),
+                                "Tidak dapat membaca /sdcard/" + safeRel + " (termasuk via Shizuku). Pastikan izin Shizuku aktif atau gunakan '+ Path Manual'.",
+                                Toast.LENGTH_LONG).show();
+                        showAddManualSdcardFolderDialog(distro, onUpdated);
+                    }
+                });
+            }).start();
+            return;
+        }
+
+        if (nativeChildren == null) {
+            String hint = restricted
+                    ? "Folder ini dibatasi Android (Android/data & Android/obb). Aktifkan izin Shizuku di Pengaturan atau gunakan '+ Path Manual'."
+                    : "Tidak dapat membaca /sdcard. Pastikan izin penyimpanan (atau Shizuku) sudah diberikan, atau gunakan '+ Path Manual'.";
+            Toast.makeText(ctx, hint, Toast.LENGTH_LONG).show();
+            showAddManualSdcardFolderDialog(distro, onUpdated);
+            return;
+        }
+
+        showSdcardFolderBrowserDialog(distro, safeRel, extractDirNames(nativeChildren), false, onUpdated);
+    }
+
+    private List<String> extractDirNames(File[] children) {
+        List<String> subDirs = new ArrayList<>();
+        if (children != null) {
+            for (File f : children) {
+                if (f.isDirectory() && !f.getName().startsWith(".")) {
+                    subDirs.add(f.getName());
+                }
+            }
+            subDirs.sort(String::compareToIgnoreCase);
+        }
+        return subDirs;
+    }
+
+    private void showSdcardFolderBrowserDialog(InstalledDistro distro,
+                                               String relativeSubPath,
+                                               List<String> subDirNames,
+                                               boolean viaShizuku,
+                                               Runnable onUpdated) {
+        Context ctx = requireContext();
         List<String> labels = new ArrayList<>();
         final boolean hasParent = relativeSubPath != null && !relativeSubPath.isEmpty();
         if (hasParent) {
             labels.add("⬅ Kembali ke folder induk");
         }
-        for (File d : subDirs) {
-            labels.add("📁 " + d.getName());
+        for (String name : subDirNames) {
+            labels.add("📁 " + name);
         }
 
         String displayTitle = hasParent ? "/sdcard/" + relativeSubPath : "Pilih Folder di /sdcard";
+        if (viaShizuku) {
+            displayTitle += " (Shizuku)";
+        }
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(ctx)
                 .setTitle(displayTitle)
                 .setNegativeButton("Tutup", null);
@@ -593,8 +662,8 @@ public class InstalledDistrosFragment extends Fragment implements InstalledDistr
                     showSdcardFolderBrowser(distro, parentRel, onUpdated);
                 } else {
                     int dirIdx = hasParent ? (which - 1) : which;
-                    File chosen = subDirs.get(dirIdx);
-                    String nextRel = hasParent ? (relativeSubPath + "/" + chosen.getName()) : chosen.getName();
+                    String chosenName = subDirNames.get(dirIdx);
+                    String nextRel = hasParent ? (relativeSubPath + "/" + chosenName) : chosenName;
                     showSdcardFolderBrowser(distro, nextRel, onUpdated);
                 }
             });

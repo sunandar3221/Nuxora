@@ -452,6 +452,11 @@ public class TerminalActivity extends AppCompatActivity implements TerminalSessi
             if (ShizukuHelper.hasShizukuPermission()) {
                 ShizukuHelper.grantStoragePermissionsViaShizukuAsync(this, null);
             }
+            try {
+                com.nuxora.app.utils.ShizukuBridgeServer.getInstance().ensureStarted();
+            } catch (Exception e) {
+                Log.w(TAG, "ShizukuBridgeServer gagal dijalankan: " + e.getMessage());
+            }
 
             String shellPath;
             String cwd = targetDistro.getRootfsPath();

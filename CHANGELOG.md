@@ -1,5 +1,18 @@
 # Changelog Nuxora
 
+## v1.7.1
+### Perbaikan Kritis Izin Shizuku (`Android/data`, `Android/obb` & Folder Terbatas)
+- **Shizuku Bridge IPC Terautentikasi (`ShizukuBridgeServer` + `nuxora-shizuku`)**: Mengatasi error `Permission denied` saat membuka `/sdcard/Android/data`, `/sdcard/Android/obb`, dan folder lain yang dibatasi Scoped Storage Android 11–16 meskipun izin Shizuku sudah diberikan. Permintaan file diteruskan secara aman lewat socket loopback (`127.0.0.1`) bertoken acak ke proses Shizuku (`UID 2000` ADB shell atau `UID 0` root) tanpa menabrak isolasi SELinux MCS rootfs.
+- **Client Statis Zero-Dependency (`proot-patch/nuxora_shizuku.c`)**: Dikompilasi secara statis (`-static`, tanpa `PT_INTERP`) untuk 4 arsitektur (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) agar berjalan mulus di semua distro Linux (glibc maupun musl), lengkap dengan fallback client Python (`nuxora_shizuku_client.py`).
+- **Navigasi & Perintah Terminal Transparan**:
+  - Mendukung `cd` & `pwd` virtual ke `/sdcard/Android/data`, `/sdcard/Android/obb`, `/data/local/tmp`, dan folder terbatas Shizuku lainnya (dengan indikator `[shizuku]` di prompt).
+  - Menambahkan wrapper otomatis di `/usr/local/bin/` untuk `ls`, `cat`, `head`, `tail`, `cp` (lintas batas Linux ↔ Shizuku termasuk `-r`/`tar`), `mkdir`, `touch`, `stat`, `du`, `chmod`, `nano`, `vi`, `vim`, serta perintah langsung **`shizuku`** dan **`rish`**.
+  - Mengintegrasikan fallback Shizuku pada `rm`, `rmdir`, `unlink`, `mv`, dan `find` **tanpa melemahkan proteksi hapus `/sdcard`** (pengecekan whitelist & bypass auto-expire 3 hari tetap dijalankan pertama kali, termasuk path relatif di dalam `NUXORA_SHIZUKU_PWD`).
+  - Memastikan `NUXORA_SHIZUKU_PORT` tidak diekspor pada mode Root (Chroot) agar proteksi mount `ro,bind` kernel tetap utuh.
+- **Browser Folder `/sdcard` di Pengaturan Distro**: `InstalledDistrosFragment` kini otomatis memakai Shizuku di background thread untuk menampilkan isi subfolder `/sdcard/Android/data` dan `/sdcard/Android/obb` saat `listFiles()` diblokir Android.
+- **Peningkatan Info & Optimasi `ShizukuHelper`**: Menjalankan `chmod /data/media/0` hanya jika Shizuku berstatus Root (`UID 0`), menampilkan status UID Shizuku (`Root UID 0` / `ADB Shell UID 2000`) & status Shizuku Bridge di halaman Pengaturan.
+- **Auto-Upgrade Komponen PRoot (`v1.7.1-nuxora-guard`)**: Aplikasi otomatis memperbarui paket PRoot saat terminal dibuka untuk menyertakan binary `nuxora-shizuku`.
+
 ## v1.7.0
 ### Tanda Tangan APK Permanen & CI/CD
 - **Signing APK Otomatis via GitHub Secrets**: Menambahkan keystore rilis RSA 4096-bit (PKCS12) di GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) agar semua rilis APK berikutnya memakai tanda tangan yang konsisten dan bisa diperbarui tanpa uninstall.

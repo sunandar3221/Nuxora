@@ -19,18 +19,19 @@ import java.util.concurrent.TimeUnit;
 
 public class PRootManager {
 
-    public static final String PROOT_BINARY_VERSION = "v1.7.0-nuxora-guard";
+    public static final String PROOT_BINARY_VERSION = "v1.7.1-nuxora-guard";
 
     private static final String[] PROOT_RELEASE_URL_BASES = new String[]{
             "https://github.com/sunandar3221/Nuxora/releases/latest/download/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.7.0/proot-",
-            "https://github.com/sunandar3221/Nuxora/releases/download/v1.6.4/proot-"
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.7.1/proot-",
+            "https://github.com/sunandar3221/Nuxora/releases/download/v1.7.0/proot-"
     };
 
     private final Context context;
     private final File binDir;
     private final File prootBin;
     private final File loaderBin;
+    private final File shizukuClientBin;
 
     public PRootManager(Context context) {
         this.context = context.getApplicationContext();
@@ -40,6 +41,7 @@ public class PRootManager {
         }
         this.prootBin = new File(binDir, "proot");
         this.loaderBin = new File(binDir, "loader");
+        this.shizukuClientBin = new File(binDir, "nuxora-shizuku");
     }
 
     public Context getContext() {
@@ -58,6 +60,10 @@ public class PRootManager {
         return loaderBin;
     }
 
+    public File getShizukuClientExecutable() {
+        return shizukuClientBin;
+    }
+
     public String getLibraryPath() {
         return binDir.getAbsolutePath();
     }
@@ -68,7 +74,8 @@ public class PRootManager {
         File verFile = new File(binDir, ".proot_version");
         boolean filesOk = prootBin.exists() && prootBin.length() > 0 &&
                 loader.exists() && loader.length() > 0 &&
-                talloc.exists() && talloc.length() > 0;
+                talloc.exists() && talloc.length() > 0 &&
+                shizukuClientBin.exists() && shizukuClientBin.length() > 0;
         if (!filesOk || !verFile.exists()) {
             return false;
         }
@@ -161,7 +168,7 @@ public class PRootManager {
             tempTarGz.delete();
 
             // Ensure executable permissions
-            String[] files = {"proot", "loader", "libtalloc.so.2"};
+            String[] files = {"proot", "loader", "libtalloc.so.2", "nuxora-shizuku"};
             for (String fileName : files) {
                 File targetFile = new File(binDir, fileName);
                 if (targetFile.exists()) {
